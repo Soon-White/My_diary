@@ -1,0 +1,52 @@
+import {button,dateObject,el,formatDate,localDate,monthLength,pad} from './utils.js';
+import {entryCard} from './records.js';
+
+export function renderCalendar(app) {
+  const {year,month,selected} = app.calendar;
+  const prefix = String(year).padStart(4,'0')+'-'+pad(month);
+  const entries = new Map(app.data.entries.filter(entry => entry.date.startsWith(prefix)).map(entry => [entry.date,entry]));
+  const today = localDate();
+  const days = Array.from({length:dateObject(year,month,1).getDay()}, () => el('span',{'aria-hidden':'true'}));
+  const dayButtons = new Map();
+  const detail = el('section',{class:'panel stack','aria-label':'선택한 날짜의 일기'});
+  const renderDetail = date => {
+    const entry = entries.get(date);
+    detail.replaceChildren(el('h2',{},formatDate(date)), entry
+      ? entryCard(app,entry)
+      : el('p',{class:'muted'},'아직 이 날의 별은 기록되지 않았어요.'),
+    button(entry ? '일기 편집' : '일기 쓰기',() => app.openEditor(date),{class:'primary'}));
+  };
+  for (let day = 1; day <= monthLength(year,month); day++) {
+    const key = prefix+'-'+pad(day);
+    const written = entries.has(key);
+    const control = button(String(day),() => {
+      dayButtons.get(app.calendar.selected)?.setAttribute('aria-pressed','false');
+      app.calendar.selected = key;
+      control.setAttribute('aria-pressed','true');
+      renderDetail(key);
+    }, {class:key === today ? 'today' : '', 'aria-label':formatDate(key)+(written ? ', 일기 있음' : ''),
+      'aria-pressed':String(key === selected),'aria-current':key === today ? 'date' : null});
+    if (written) control.append(el('span',{class:'star','aria-hidden':'true'},'✦'));
+    dayButtons.set(key,control);
+    days.push(control);
+  }
+  renderDetail(selected);
+  function move(offset) {
+    const date = dateObject(year,month+offset,1);
+    if (date.getFullYear() < 1 || date.getFullYear() > 9999) return;
+    const day = Math.min(Number(selected.slice(-2)),monthLength(date.getFullYear(),date.getMonth()+1));
+    app.setCalendar(localDate(dateObject(date.getFullYear(),date.getMonth()+1,day)));
+    app.render();
+    app.main.querySelector(offset < 0 ? '#prev-month' : '#next-month')?.focus();
+  }
+  return el('div',{class:'stack'},
+    el('section',{class:'panel calendar','aria-label':'월간 달력'},
+      el('div',{class:'row between month'},
+        button('‹',() => move(-1),{id:'prev-month','aria-label':'이전 달',disabled:year===1 && month===1}),
+        el('h1',{'aria-live':'polite'},year+'년 '+month+'월'),
+        button('›',() => move(1),{id:'next-month','aria-label':'다음 달',disabled:year===9999 && month===12})),
+      el('div',{class:'week'},[...'일월화수목금토'].map(day => el('span',{},day))),
+      el('div',{class:'days'},days),
+      el('p',{class:'month-count muted'},'이 달에 '+entries.size+'개의 별을 기록했어요.')),
+    detail);
+}

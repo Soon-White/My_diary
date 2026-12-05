@@ -1,0 +1,165 @@
+import {deleteEntry,saveEntry} from './database.js';
+import {downloadText,tagObjects} from './backup.js';
+import {button,el,entryTitle,field,fold,formatDate,moodFor,MOODS,select,tagsFrom,validDate} from './utils.js';
+
+export function makeEditor(app,date) {
+  let saved = app.data.entries.find(e => e.date === date);
+  const initial = new Date().toISOString();
+  let draft = saved ? {...saved,tags:[...saved.tags]} : {
+    id:crypto.randomUUID(),date,title:'',content:'',mood:null,categoryId:null,tags:[],createdAt:initial,updatedAt:initial
+  };
+  let revision = 0, committed = 0, timer, writing, deleting = false, closing = false;
+  const status = el('span',{role:'status',id:'save-status'},saved ? '저장 완료' : '작성 중');
+  const stamp = el('span',{id:'save-time'});
+  const count = el('span',{id:'character-count'});
+  const setStamp = () => { stamp.textContent = saved ? '마지막 저장 '+new Date(saved.updatedAt).toLocaleTimeString('ko-KR') : ''; };
+  setStamp();
+
+  const dateInput = el('input',{id:'entry-date',type:'date',value:date,min:'0001-01-01',max:'9999-12-31',required:true});
+  const title = el('input',{id:'entry-title',value:draft.title,placeholder:'제목을 입력하세요 (선택)'});
+  const content = el('textarea',{id:'entry-content',placeholder:'오늘의 이야기를 남겨 보세요.'},draft.content);
+  const category = select([['','미분류'],...app.data.categories.map(c => [c.id,c.name])], draft.categoryId || '',
+    value => change({categoryId:value || null}),{id:'entry-category'});
+  const tagInput = el('input',{id:'entry-tag',list:'tag-suggestions',placeholder:'태그 입력 후 추가',autocomplete:'off'});
+  const suggestions = el('datalist',{id:'tag-suggestions'});
+  const tags = el('div',{class:'chips'});
+  const moods = el('div',{class:'moods',role:'group','aria-label':'기분'});
+  const deleteButton = button('일기 삭제',remove,{class:'danger'});
+  const exportButton = button('TXT 내보내기',async () => {
+    if (await flush() && saved) downloadText([saved],app.data.categories,saved.date);
+  });
+  const reader = button('본문 읽기',async () => {
+    if (!await flush() || !saved) return;
+    const mood = moodFor(saved.mood);
+    await app.prompt(entryTitle(saved), [
+      el('p',{class:'eyebrow'},formatDate(saved.date)),
+      el('div',{class:'chips'},
+        mood ? el('span',{class:'chip'},mood[1]+' '+mood[2]) : null,
+        el('span',{class:'chip'},app.categoryName(saved.categoryId)),
+        saved.tags.map(tag => el('span',{class:'chip'},'#'+tag))),
+      el('p',{class:'diary-text'},saved.content)
+    ],'닫기');
+  });
+  const updateActions = () => { deleteButton.hidden = exportButton.hidden = reader.hidden = !saved; };
+  updateActions();
+  const updateCount = () => { count.textContent = [...draft.content].length+'자'; };
+  updateCount();
+
+  function drawMoods() {
+    const focused = moods.contains(document.activeElement) ? document.activeElement.dataset.mood : null;
+    moods.replaceChildren(...MOODS.map(([id,icon,phase,meaning]) => button(
+      [el('span',{'aria-hidden':'true'},icon),phase],
+      () => { change({mood:draft.mood === id ? null : id}); drawMoods(); },
+      {'data-mood':id,'aria-label':phase+' · '+meaning,'aria-pressed':String(draft.mood === id)}
+    )));
+    if (focused) [...moods.children].find(node => node.dataset.mood === focused)?.focus();
+  }
+  function drawTags() {
+    tags.replaceChildren(...draft.tags.map(tag => button('#'+tag+' ×',() => {
+      change({tags:draft.tags.filter(t => t !== tag)});
+      drawTags();
+      tagInput.focus();
+    },{class:'chip','aria-label':tag+' 태그 삭제'})));
+    suggestions.replaceChildren(...app.data.tags.filter(t => !draft.tags.some(tag => fold(tag) === t.key))
+      .map(t => el('option',{value:t.name})));
+  }
+  function addTags() {
+    if (!tagInput.value.trim()) return;
+    const next = tagsFrom([...draft.tags,...tagInput.value.split(',')]);
+    tagInput.value = '';
+    if (JSON.stringify(next) !== JSON.stringify(draft.tags)) change({tags:next});
+    drawTags();
+  }
+  function change(values) {
+    Object.assign(draft,values);
+    revision++;
+    status.textContent = '작성 중';
+    status.classList.remove('error');
+    clearTimeout(timer);
+    timer = setTimeout(() => flush(false),700);
+  }
+  function failed(message) {
+    status.textContent = '저장 실패 · '+message;
+    status.classList.add('error');
+    return false;
+  }
+  function commit() {
+    if (!validDate(draft.date)) return Promise.resolve(failed('올바른 날짜를 선택해 주세요.'));
+    if (revision === committed) return Promise.resolve(true);
+    if (!saved && !draft.title.trim() && !draft.content.trim() && !draft.mood && !draft.categoryId && !draft.tags.length) {
+      committed = revision;
+      status.textContent = '작성 중';
+      return Promise.resolve(true);
+    }
+    const target = revision;
+    const entry = {...draft, updatedAt:new Date(Math.max(Date.now(),saved ? Date.parse(saved.updatedAt)+1 : Date.parse(initial))).toISOString()};
+    status.textContent = '저장 중';
+    const entryTags = tagObjects(entry.tags);
+    writing = saveEntry(app.db,entry,saved?.updatedAt ?? null,entryTags).then(() => {
+      saved = entry;
+      committed = target;
+      app.putEntry(entry,entryTags);
+      setStamp();
+      updateActions();
+      status.textContent = revision === committed ? '저장 완료' : '작성 중';
+      status.classList.remove('error');
+      return true;
+    }).catch(error => failed(error.name === 'ConstraintError'
+      ? '이 날짜에 이미 일기가 있어요. 다른 날짜를 선택해 주세요.'
+      : '저장 공간과 다른 탭의 변경 사항을 확인한 뒤 다시 시도해 주세요.'))
+      .finally(() => { writing = null; });
+    return writing;
+  }
+  async function flush(includePending = true) {
+    if (deleting) return false;
+    if (includePending) addTags();
+    clearTimeout(timer);
+    if (writing && !await writing) return false;
+    if (deleting) return false;
+    const result = await (writing || commit());
+    return result && (!includePending || revision === committed || deleting || await flush());
+  }
+  async function remove() {
+    if (!saved || deleting || closing) return;
+    if (!await app.confirm('일기 삭제','이 날짜의 일기를 삭제할까요?', '삭제')) return;
+    if (deleting || closing) return;
+    deleting = true;
+    clearTimeout(timer);
+    if (writing) await writing;
+    try {
+      await deleteEntry(app.db,saved);
+      app.data.entries = app.data.entries.filter(e => e.id !== saved.id);
+      app.leaveEditor(saved.date,'일기를 삭제했어요.');
+    } catch {
+      failed('일기를 삭제하지 못했어요. 다른 탭의 변경 사항을 확인해 주세요.');
+    } finally { deleting = false; }
+  }
+  async function close() {
+    if (closing || deleting) return false;
+    closing = true;
+    try { return await flush(); }
+    finally { closing = false; }
+  }
+  dateInput.addEventListener('input',() => change({date:dateInput.value}));
+  title.addEventListener('input',() => change({title:title.value}));
+  content.addEventListener('input',() => { change({content:content.value}); updateCount(); });
+  tagInput.addEventListener('keydown',event => {
+    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addTags(); }
+  });
+  drawMoods();
+  drawTags();
+  const heading = el('h1',{},saved ? '일기 편집' : '새 일기');
+  const node = el('section',{class:'stack'},
+    el('div',{class:'row between'},heading,button('돌아가기',() => app.navigate(app.tab))),
+    el('div',{class:'panel stack'},
+      el('div',{class:'grid'},field('날짜',dateInput),field('카테고리',category)),
+      field('제목',title),field('본문',content),
+      el('div',{class:'row between muted'},el('small',{},status),el('small',{},count)),
+      el('small',{},stamp),
+      el('div',{class:'stack'},el('h3',{},'기분'),moods),
+      el('div',{class:'stack'},field('태그',tagInput),suggestions,
+        el('div',{class:'row'},button('태그 추가',addTags),tags)),
+      el('div',{class:'actions'},deleteButton,exportButton,reader,button('저장',() => flush(),{class:'primary'}))));
+  return {node,flush,close,date:() => validDate(draft.date) ? draft.date : (saved?.date || date),
+    hasChanges:() => revision !== committed || Boolean(tagInput.value.trim())};
+}

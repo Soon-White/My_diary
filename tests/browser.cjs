@@ -1,0 +1,441 @@
+/* Run with Playwright available to Node. CHROMIUM_PATH may point to a system browser. */
+const {test,before,after} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const http = require('node:http');
+const {chromium} = require('playwright');
+
+const root = path.resolve(__dirname,'..');
+const prefix = '/My_diary/';
+const types = {'.js':'text/javascript','.html':'text/html','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};
+let browser,server,base;
+let workerVersion;
+before(async () => {
+  server = http.createServer(async (request,response) => {
+    try {
+      const pathname = decodeURIComponent(new URL(request.url,'http://localhost').pathname);
+      if (!pathname.startsWith(prefix)) throw new Error('outside project');
+      const relative = pathname.slice(prefix.length) || 'index.html';
+      const file = path.resolve(root,relative);
+      if (!file.startsWith(root+path.sep)) throw new Error('invalid path');
+      let body = await fs.readFile(file);
+      if (relative === 'sw.js' && workerVersion) body = body.toString().replace("VERSION = '0.1.0'", "VERSION = '"+workerVersion+"'");
+      response.writeHead(200,{'Content-Type':types[path.extname(file)] || 'text/plain','Cache-Control':'no-store'});
+      response.end(body);
+    } catch { response.writeHead(404).end(); }
+  });
+  await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+  base = 'http://127.0.0.1:'+server.address().port+prefix;
+  browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH,headless:true,args:['--no-sandbox']});
+});
+after(async () => {
+  await browser?.close();
+  if (server?.listening) await new Promise(resolve => server.close(resolve));
+});
+async function scenario(run,options = {}) {
+  const context = await browser.newContext({viewport:{width:384,height:800},locale:'ko-KR',timezoneId:'Asia/Seoul',...options});
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror',error => errors.push(error.message));
+  try {
+    await page.goto(base);
+    await page.locator('.calendar').waitFor();
+    await run(page,context);
+    assert.deepEqual(errors,[]);
+  } finally { await context.close(); }
+}
+const tab = (p,name) => p.locator('[data-tab='+name+']').click();
+const btn = (p,name) => p.getByRole('button',{name,exact:true});
+const status = (p,regex) => p.locator('#save-status').getByText(regex).waitFor();
+const selectDay = (p,day) => p.locator('.days button').filter({hasText:new RegExp('^'+day+'(?:✦)?$')}).click();
+async function note(p,body,manual = true) {
+  await btn(p,'일기 쓰기').click();
+  await p.locator('#entry-content').fill(body);
+  if (manual) await btn(p,'저장').click();
+  await status(p,/저장 완료/);
+}
+async function ready(p) {
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  await p.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+}
+async function downloadFile(p,label) {
+  const [download] = await Promise.all([p.waitForEvent('download'),btn(p,label).click()]);
+  return {name:download.suggestedFilename(),content:await fs.readFile(await download.path(),'utf8')};
+}
+function restore(p,value) {
+  return p.locator('#restore-file').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(value)});
+}
+async function dialogAction(p,label) {
+  await p.locator('dialog').getByRole('button',{name:label,exact:true}).click();
+}
+async function editing(p,body) {
+  await btn(p,'일기 편집').click();
+  assert.equal(await p.locator('#entry-content').inputValue(),body);
+}
+
+test('신규 일기 수동 저장, 글자 수, 저장 시간',() => scenario(async p => {
+  await note(p,'별빛\n달빛');
+  await p.locator('#character-count').getByText('5자').waitFor();
+  assert.match(await p.locator('#save-time').textContent(),/마지막 저장/);
+}));
+test('기존 일기 수정과 화면 이동 저장',() => scenario(async p => {
+  await note(p,'초안');
+  await tab(p,'calendar');
+  await editing(p,'초안');
+  await p.locator('#entry-title').fill('수정한 제목');
+  await p.locator('#entry-content').fill('수정한 본문');
+  await tab(p,'records');
+  await p.getByText('수정한 제목',{exact:true}).waitFor();
+  assert.match(await p.locator('.card').innerText(),/수정한 본문/);
+}));
+test('삭제 확인, 취소, 대기 중인 자동 저장 취소',() => scenario(async p => {
+  await note(p,'삭제할 일기');
+  await btn(p,'일기 삭제').click();
+  await dialogAction(p,'취소');
+  await p.locator('#entry-content').fill('삭제 직전 변경');
+  await btn(p,'일기 삭제').click();
+  await dialogAction(p,'삭제');
+  await p.getByText('아직 이 날의 별은 기록되지 않았어요.').waitFor();
+  await p.waitForTimeout(850);
+  await p.reload();
+  await p.getByText('아직 이 날의 별은 기록되지 않았어요.').waitFor();
+}));
+test('700ms 자동 저장, 빈 신규 일기 무시, 재실행 후 복원',() => scenario(async p => {
+  await btn(p,'일기 쓰기').click();
+  await btn(p,'돌아가기').click();
+  assert.equal(await p.locator('.star').count(),0);
+  await note(p,'자동 저장된 별',false);
+  await p.reload();
+  await editing(p,'자동 저장된 별');
+}));
+test('날짜별 고유 인덱스와 저장 실패 시 초안 유지',() => scenario(async p => {
+  const today = await p.locator('.today').innerText();
+  await note(p,'첫 일기');
+  const first = await p.locator('#entry-date').inputValue();
+  await btn(p,'돌아가기').click();
+  await selectDay(p,today.trim() === '1' ? 2 : 1);
+  await btn(p,'일기 쓰기').click();
+  await p.locator('#entry-date').fill(first);
+  await p.locator('#entry-content').fill('충돌하는 초안');
+  await btn(p,'저장').click();
+  await status(p,/저장 실패.*이미 일기/);
+  await tab(p,'settings');
+  assert.equal(await p.locator('#entry-content').inputValue(),'충돌하는 초안');
+  const inspection = await p.evaluate(async () => {
+    const {openDiary,readAll} = await import('./js/database.js');
+    const db = await openDiary();
+    const result = await readAll(db);
+    const unique = db.transaction('entries').objectStore('entries').index('date').unique;
+    db.close();
+    return [result.entries.length,unique];
+  });
+  assert.deepEqual(inspection,[1,true]);
+}));
+test('월 이동과 오늘 복귀',() => scenario(async p => {
+  const month = await p.locator('.month h1').innerText();
+  await btn(p,'이전 달').click();
+  assert.notEqual(await p.locator('.month h1').innerText(),month);
+  await btn(p,'다음 달').click();
+  assert.equal(await p.locator('.month h1').innerText(),month);
+  await btn(p,'다음 달').click();
+  await btn(p,'오늘').click();
+  assert.equal(await p.locator('.month h1').innerText(),month);
+}));
+test('윤년과 월말, 미래 날짜 저장',() => scenario(async p => {
+  const lengths = await p.evaluate(async () => {
+    const {monthLength,validDate} = await import('./js/utils.js');
+    return [monthLength(2024,2),monthLength(2100,2),monthLength(2000,2),monthLength(2026,4),monthLength(2026,12),validDate('2026-02-29')];
+  });
+  assert.deepEqual(lengths,[29,28,29,30,31,false]);
+  await btn(p,'일기 쓰기').click();
+  await p.locator('#entry-date').fill('2032-02-29');
+  await p.locator('#entry-content').fill('미래의 윤일');
+  await btn(p,'저장').click();
+  await status(p,/저장 완료/);
+  await btn(p,'돌아가기').click();
+  assert.equal(await p.locator('.days button').count(),29);
+  await p.locator('.card strong').getByText('미래의 윤일',{exact:true}).waitFor();
+}));
+test('현지 날짜 경계와 UTC 날짜 차이',() => scenario(async p => {
+  const value = await p.evaluate(async () => {
+    const {localDate,dateFromKey} = await import('./js/utils.js');
+    return [localDate(new Date('2026-12-04T15:15:00Z')),localDate(dateFromKey('2026-12-05'))];
+  });
+  assert.deepEqual(value,['2026-12-05','2026-12-05']);
+}));
+test('달력 별과 월별 일기 개수',() => scenario(async p => {
+  await note(p,'오늘의 별');
+  await btn(p,'돌아가기').click();
+  await p.locator('.today .star').waitFor();
+  await p.getByText('이 달에 1개의 별을 기록했어요.').waitFor();
+}));
+test('기분 선택, 카드 표시, 선택 해제',() => scenario(async p => {
+  await note(p,'기분 있는 일기');
+  await btn(p,'보름달 · 매우 좋음').click();
+  await tab(p,'records');
+  await p.locator('.card [title="매우 좋음"]').waitFor();
+  await p.locator('.card').click();
+  await btn(p,'보름달 · 매우 좋음').click();
+  await btn(p,'돌아가기').click();
+  assert.equal(await p.locator('.card [title="매우 좋음"]').count(),0);
+}));
+test('태그 자동 추천과 대소문자 중복 방지',() => scenario(async p => {
+  await note(p,'태그 있는 일기');
+  await p.locator('#entry-tag').fill('별, STAR, star, 별');
+  await btn(p,'태그 추가').click();
+  assert.equal(await p.locator('.chip').count(),2);
+  const day = (await p.locator('#entry-date').inputValue()).slice(-2).replace(/^0/,'');
+  await btn(p,'돌아가기').click();
+  await selectDay(p,day === '1' ? 2 : 1);
+  await btn(p,'일기 쓰기').click();
+  assert.equal(await p.locator('#tag-suggestions option').count(),2);
+}));
+test('카테고리 추가, 수정, 삭제와 미분류 전환',() => scenario(async p => {
+  await tab(p,'settings');
+  await btn(p,'카테고리 추가').click();
+  await p.getByLabel('카테고리 이름').fill('관측');
+  await dialogAction(p,'저장');
+  await btn(p,'관측 수정').click();
+  await p.getByLabel('카테고리 이름').fill('밤 산책');
+  await dialogAction(p,'저장');
+  await btn(p,'밤 산책 삭제').waitFor();
+  await tab(p,'calendar');
+  await note(p,'산책 기록');
+  await p.locator('#entry-category').selectOption({label:'밤 산책'});
+  await tab(p,'settings');
+  await btn(p,'밤 산책 삭제').click();
+  await dialogAction(p,'삭제');
+  await btn(p,'밤 산책 삭제').waitFor({state:'detached'});
+  await tab(p,'records');
+  await p.locator('.card').getByText('미분류',{exact:true}).waitFor();
+}));
+test('실시간 검색, 공백과 특수문자, 본문·태그·카테고리 강조',() => scenario(async p => {
+  await note(p,'검색할 내용 '+'.'.repeat(190)+' Moon [+]');
+  await p.locator('#entry-title').fill('달빛 산책');
+  await p.locator('#entry-tag').fill('별자리');
+  await p.locator('#entry-category').selectOption({label:'일상'});
+  await tab(p,'search');
+  const search = p.locator('#search-query');
+  for (const term of [' moon [+] ','달빛','별자리','일상']) {
+    await search.fill(term);
+    await p.locator('mark').filter({hasText:new RegExp('^'+term.trim().replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$','i')}).first().waitFor();
+    assert.ok((await p.locator('mark').allTextContents()).some(text => text.toLowerCase() === term.trim()));
+  }
+  await p.getByText('검색 결과 1개').waitFor();
+  await p.locator('.card').click();
+  assert.equal(await p.locator('#entry-title').inputValue(),'달빛 산책');
+}));
+test('기록 정렬과 연도·월·기분·카테고리·태그 필터',() => scenario(async p => {
+  await note(p,'최신 기록');
+  await p.locator('#entry-date').fill('2026-02-03');
+  await p.locator('#entry-tag').fill('관측');
+  await p.locator('#entry-category').selectOption({label:'추억'});
+  await btn(p,'반달 · 평범함').click();
+  await btn(p,'돌아가기').click();
+  await selectDay(p,2);
+  await note(p,'이전 기록');
+  await p.locator('#entry-date').fill('2025-01-01');
+  await tab(p,'records');
+  assert.match(await p.locator('.card').first().innerText(),/최신 기록/);
+  await p.locator('#filter-order').selectOption('asc');
+  assert.match(await p.locator('.card').first().innerText(),/이전 기록/);
+  const filters = [['year','2026'],['month','02'],['mood','half'],['category','default-2'],['tag','관측']];
+  for (const [key,value] of filters) {
+    const filter = p.locator('#filter-'+key);
+    await filter.selectOption(value);
+    assert.equal(await p.locator('.card').count(),1);
+    assert.match(await p.locator('.card').innerText(),/최신 기록/);
+    await filter.selectOption('');
+  }
+}));
+test('다크·라이트·시스템 테마',() => scenario(async p => {
+  assert.equal(await p.locator('html').getAttribute('data-theme'),'dark');
+  await tab(p,'settings');
+  await p.locator('#theme').selectOption('light');
+  assert.equal(await p.locator('html').getAttribute('data-theme'),'light');
+  await p.reload();
+  assert.equal(await p.locator('html').getAttribute('data-theme'),'light');
+  await tab(p,'settings');
+  await p.locator('#theme').selectOption('system');
+  await p.emulateMedia({colorScheme:'dark'});
+  await p.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+}));
+test('글자 크기 미리보기, 재실행, 읽기와 편집 적용',() => scenario(async p => {
+  await tab(p,'settings');
+  await p.locator('#font-size').selectOption('22');
+  assert.equal(await p.locator('#font-preview').evaluate(e => getComputedStyle(e).fontSize),'22px');
+  await p.reload();
+  await note(p,'큰 글자');
+  assert.equal(await p.locator('#entry-content').evaluate(e => getComputedStyle(e).fontSize),'22px');
+  await btn(p,'본문 읽기').click();
+  assert.equal(await p.locator('dialog .diary-text').evaluate(e => getComputedStyle(e).fontSize),'22px');
+  await dialogAction(p,'닫기');
+  await btn(p,'돌아가기').click();
+  assert.equal(await p.locator('.card .diary-text').evaluate(e => getComputedStyle(e).fontSize),'22px');
+}));
+test('JSON 다운로드와 교체 복원, 환경설정 복구',() => scenario(async p => {
+  await note(p,'백업할 기록');
+  await tab(p,'settings');
+  await p.locator('#font-size').selectOption('18');
+  const backup = await downloadFile(p,'전체 JSON 백업');
+  assert.match(backup.name,/^star-diary-backup-\d{4}-\d{2}-\d{2}\.json$/);
+  assert.equal(JSON.parse(backup.content).formatVersion,1);
+  await p.locator('#font-size').selectOption('14');
+  await restore(p,backup.content);
+  await p.getByLabel('복원 방식').selectOption('replace');
+  await p.getByText(/교체하기 전에/).waitFor();
+  await dialogAction(p,'복원');
+  await p.getByText('백업을 복원했어요.').waitFor();
+  assert.equal(await p.locator('#font-size').inputValue(),'18');
+  await tab(p,'calendar');
+  await p.locator('.card').getByText('백업할 기록',{exact:true}).first().waitFor();
+}));
+test('백업 충돌 표시, 기존 유지와 백업 적용',() => scenario(async p => {
+  await note(p,'기존 본문');
+  await tab(p,'settings');
+  const backup = JSON.parse((await downloadFile(p,'전체 JSON 백업')).content);
+  backup.entries[0].content = '백업 본문';
+  await restore(p,JSON.stringify(backup));
+  await p.getByText('백업 일기 1개 · 같은 날짜 1개').waitFor();
+  await dialogAction(p,'복원');
+  await p.locator('dialog').waitFor({state:'hidden'});
+  await p.waitForFunction(() => document.querySelector('#notice').textContent.includes('백업을 복원했어요.'));
+  await tab(p,'calendar');
+  await p.locator('.card').getByText('기존 본문',{exact:true}).first().waitFor();
+  await tab(p,'settings');
+  await restore(p,JSON.stringify(backup));
+  await p.getByLabel('같은 날짜의 일기').selectOption('backup');
+  await p.evaluate(() => { document.querySelector('#notice').textContent = ''; });
+  await dialogAction(p,'복원');
+  await p.getByText('백업을 복원했어요.').waitFor();
+  await tab(p,'calendar');
+  await p.locator('.card').getByText('백업 본문',{exact:true}).first().waitFor();
+}));
+test('손상되거나 지원하지 않는 백업 거부',() => scenario(async p => {
+  await note(p,'보존할 기록');
+  await tab(p,'settings');
+  await restore(p,'{oops');
+  await p.getByRole('alert').getByText(/올바른 JSON/).waitFor();
+  await restore(p,'{"formatVersion":99}');
+  await p.getByRole('alert').getByText(/지원하지 않는/).waitFor();
+  await restore(p,'{"formatVersion":1}');
+  await p.getByRole('alert').getByText(/올바르지 않습니다/).waitFor();
+  await tab(p,'records');
+  assert.equal(await p.locator('.card').count(),1);
+}));
+test('개별 및 전체 TXT 다운로드와 UTF-8 본문',() => scenario(async p => {
+  await note(p,'한글 일기\n두 번째 줄');
+  const individual = await downloadFile(p,'TXT 내보내기');
+  assert.match(individual.name,/\.txt$/);
+  assert.ok(individual.content.startsWith('\uFEFF날짜: '));
+  assert.match(individual.content,/한글 일기\n두 번째 줄/);
+  await tab(p,'settings');
+  const all = await downloadFile(p,'전체 TXT 내보내기');
+  assert.equal(all.content,individual.content);
+}));
+test('오프라인 콜드 실행과 캐시된 전체 화면',() => scenario(async (p,context) => {
+  await ready(p);
+  await context.setOffline(true);
+  const offline = await context.newPage();
+  await offline.goto(base);
+  await offline.locator('.calendar').waitFor();
+  for (const name of ['records','search','settings','calendar']) await tab(offline,name);
+  await offline.close();
+}));
+test('오프라인 작성, 수정, 검색, 백업, 복원, 삭제',() => scenario(async (p,context) => {
+  await ready(p);
+  await context.setOffline(true);
+  await note(p,'오프라인 작성');
+  await p.locator('#entry-content').fill('오프라인 수정');
+  await tab(p,'search');
+  await p.locator('#search-query').fill('오프라인 수정');
+  await p.locator('mark').first().waitFor();
+  await tab(p,'settings');
+  const backup = await downloadFile(p,'전체 JSON 백업');
+  await btn(p,'전체 데이터 삭제').click();
+  await dialogAction(p,'계속');
+  await dialogAction(p,'모두 삭제');
+  await p.getByText('저장된 일기 0개').waitFor();
+  await restore(p,backup.content);
+  await dialogAction(p,'복원');
+  await p.getByText('저장된 일기 1개').waitFor();
+  await p.reload();
+  await editing(p,'오프라인 수정');
+}));
+test('Manifest 아이콘 규격과 프로젝트 하위 경로',() => scenario(async p => {
+  const results = await p.evaluate(async () => {
+    const manifest = await (await fetch('./manifest.webmanifest')).json();
+    const icons = await Promise.all(manifest.icons.map(async icon => {
+      const bitmap = await createImageBitmap(await (await fetch(icon.src)).blob());
+      return [bitmap.width+'x'+bitmap.height,icon.sizes,icon.purpose];
+    }));
+    return {scope:new URL(manifest.scope,location.href).pathname,start:new URL(manifest.start_url,location.href).pathname,display:manifest.display,icons};
+  });
+  assert.equal(results.scope,prefix);
+  assert.equal(results.start,prefix);
+  assert.equal(results.display,'standalone');
+  assert.deepEqual(results.icons,[['192x192','192x192','any'],['512x512','512x512','any'],['512x512','512x512','maskable']]);
+}));
+test('320~480px, 태블릿, 가로 화면의 레이아웃',() => scenario(async p => {
+  for (const [width,height] of [[320,700],[360,760],[384,800],[412,850],[480,900],[768,1024],[850,412]]) {
+    await p.setViewportSize({width,height});
+    for (const name of ['calendar','records','search','settings']) {
+      await tab(p,name);
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),name+' '+width);
+    }
+    await tab(p,'calendar');
+    const touch = await p.locator('.days button').first().boundingBox();
+    assert.ok(touch.width >= 44 && touch.height >= 44,'calendar touch '+width);
+    await btn(p,'일기 쓰기').click();
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),'editor '+width);
+    await btn(p,'돌아가기').click();
+  }
+}));
+test('서비스 워커 업데이트 전 편집 저장과 IndexedDB 유지',() => scenario(async p => {
+  await ready(p);
+  await note(p,'업데이트 전에 저장한 일기');
+  try {
+    workerVersion = '0.1.1-test';
+    await p.evaluate(async () => (await navigator.serviceWorker.ready).update());
+    await btn(p,'저장 후 업데이트').waitFor();
+    await p.locator('#entry-content').fill('업데이트 직전 변경 내용');
+    await Promise.all([p.waitForEvent('load'),btn(p,'저장 후 업데이트').click()]);
+    await editing(p,'업데이트 직전 변경 내용');
+  } finally { workerVersion = undefined; }
+}));
+test('사용자 HTML과 스크립트의 안전한 표시',() => scenario(async p => {
+  const payload = '<img src=x onerror="window.injected=1"><script>window.injected=1</script>';
+  await note(p,payload);
+  await p.locator('#entry-title').fill(payload);
+  await tab(p,'search');
+  await p.locator('#search-query').fill('<script>');
+  await p.locator('mark').first().waitFor();
+  assert.equal(await p.locator('.card img,.card script').count(),0);
+  assert.equal(await p.evaluate(() => window.injected),undefined);
+}));
+test('저장 트랜잭션 실패 후 입력 유지 및 재시도',() => scenario(async p => {
+  await btn(p,'일기 쓰기').click();
+  await p.evaluate(() => {
+    window.originalTransaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function(...args) {
+      if (args[1] === 'readwrite') throw new DOMException('synthetic failure','QuotaExceededError');
+      return window.originalTransaction.apply(this,args);
+    };
+  });
+  await p.locator('#entry-content').fill('유지할 초안');
+  await btn(p,'저장').click();
+  await status(p,/저장 실패/);
+  assert.equal(await p.locator('#entry-content').inputValue(),'유지할 초안');
+  await p.evaluate(() => { IDBDatabase.prototype.transaction = window.originalTransaction; });
+  await btn(p,'저장').click();
+  await status(p,/저장 완료/);
+}));
+test('전체 삭제의 두 번째 확인 취소 시 데이터 유지',() => scenario(async p => {
+  await note(p,'보호할 기록');
+  await tab(p,'settings');
+  await btn(p,'전체 데이터 삭제').click();
+  await dialogAction(p,'계속');
+  await dialogAction(p,'취소');
+  await p.getByText('저장된 일기 1개').waitFor();
+}));
