@@ -1,6 +1,8 @@
 import {DEFAULT_PREFS, VERSION, MOODS, fold, tagsFrom, validDate, prefsValid, sortDates, moodFor, download, localDate} from './utils.js';
 
-const FORMAT = 1;
+import {orbitError,wishError} from './orbit-model.js';
+
+const FORMAT = 2;
 const nonempty = value => typeof value === 'string' && value.trim() !== '';
 const validTime = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value));
 const objects = values => Array.isArray(values) && values.every(value => value && typeof value === 'object' && !Array.isArray(value));
@@ -8,13 +10,13 @@ const unique = values => new Set(values).size === values.length;
 const packTag = name => ({name,key:fold(name)});
 export const tagObjects = values => tagsFrom(values).map(packTag);
 export function createBackup(data, settings) {
-  return {formatVersion:FORMAT, appVersion:VERSION, createdAt:new Date().toISOString(), ...data, settings};
+  return {formatVersion:FORMAT, appVersion:VERSION, createdAt:new Date().toISOString(), ...data, countdowns:data.countdowns??[], wishes:data.wishes??[], settings};
 }
 export function parseBackup(raw) {
   let input;
   try { input = JSON.parse(raw.replace(/^\uFEFF/,'')); }
   catch { throw new Error('올바른 JSON 백업 파일을 선택해 주세요.'); }
-  if (input?.formatVersion !== FORMAT) throw new Error('지원하지 않는 백업 형식 버전입니다.');
+  if (![1,FORMAT].includes(input?.formatVersion)) throw new Error('지원하지 않는 백업 형식 버전입니다.');
   const {entries,categories,tags,settings} = input;
   if (!nonempty(input.appVersion) || !validTime(input.createdAt) || !prefsValid(settings) ||
       !objects(entries) || !objects(categories) || !objects(tags) ||
@@ -33,7 +35,9 @@ export function parseBackup(raw) {
       !unique(entries.map(e => e.id)) || !unique(entries.map(e => e.date))) {
     throw new Error('백업의 일기 항목에 잘못된 값이나 중복 날짜가 있습니다.');
   }
+  const orbit = input.formatVersion===FORMAT ? parseOrbit(input) : {countdowns:[],wishes:[]};
   return {
+    ...orbit, formatVersion:input.formatVersion,
     entries:entries.map(({id,date,title,content,mood,categoryId,tags,createdAt,updatedAt}) =>
       ({id,date,title,content,mood,categoryId,tags:tagsFrom(tags),createdAt:createdAt??null,updatedAt:updatedAt??null})),
     categories:categories.map(({id,name}) => ({id,name:name.trim()})),
@@ -64,8 +68,67 @@ export function mergeBackup(current, backup, preferBackup, makeId = () => crypto
     entries.set(entry.date,{...entry,id,categoryId:categoryMap.get(entry.categoryId) ?? null});
     entryIds.add(id);
   }
-  return {entries:[...entries.values()],categories:[...categories.values()],tags:tagObjects([...backup.tags,...current.tags].map(t => t.name))};
+  return {...mergeOrbit(current,backup,makeId),entries:[...entries.values()],categories:[...categories.values()],tags:tagObjects([...backup.tags,...current.tags].map(t => t.name))};
 }
+function parseOrbit({countdowns,wishes}) {
+  const validBase = value=>nonempty(value.id)&&validTime(value.createdAt)&&validTime(value.updatedAt)&&
+    Date.parse(value.createdAt)<=Date.parse(value.updatedAt);
+  if (!objects(countdowns)||!objects(wishes)||
+      !unique(countdowns.map(item=>item.id))||!unique(wishes.map(item=>item.id))||
+      countdowns.filter(item=>item.featured).length>1||
+      !countdowns.every(item=>validBase(item)&&!orbitError(item)&&typeof item.memo==='string'&&
+        typeof item.featured==='boolean'&&Number.isSafeInteger(item.order)&&
+        (item.completedAt===null ? item.completedDate===null :
+          validTime(item.completedAt)&&validDate(item.completedDate)&&!item.featured))||
+      !wishes.every(item=>validBase(item)&&!wishError(item)&&typeof item.content==='string'&&
+        (item.countdownId===null||nonempty(item.countdownId))&&typeof item.reflection==='string'&&
+        (item.status!=='active'&&validDate(item.achievedDate)||item.achievedDate===null&&item.reflection===''))) {
+    throw new Error('백업의 D-day 또는 소원 정보가 올바르지 않습니다.');
+  }
+  const ids=new Set(countdowns.map(item=>item.id));
+  return {
+    countdowns:countdowns.map(({id,title,memo,startDate,targetDate,mode,repeat,planet,featured,order,createdAt,updatedAt,completedAt,completedDate})=>
+      ({id,title,memo,startDate,targetDate,mode,repeat,planet,featured,order,createdAt,updatedAt,completedAt,completedDate})),
+    wishes:wishes.map(({id,title,content,date,targetDate,countdownId,status,achievedDate,reflection,createdAt,updatedAt})=>
+      ({id,title,content,date,targetDate,countdownId:ids.has(countdownId)?countdownId:null,status,achievedDate,reflection,createdAt,updatedAt}))
+  };
+}
+
+function mergeOrbit(current,backup,makeId) {
+  const countdowns=new Map((current.countdowns??[]).map(item=>[item.id,item]));
+  const wishes=new Map((current.wishes??[]).map(item=>[item.id,item]));
+  const incoming=backup.countdowns??[];
+  const linkMap=new Map();
+  let featured=[...countdowns.values()].some(item=>item.featured);
+  const same=(left,right)=>Object.keys(right).every(key=>key==='id'||key==='featured'||left[key]===right[key]);
+  function importItem(collection,item,reserved) {
+    const existing=collection.get(item.id);
+    if(existing&&same(existing,item)) return item.id;
+    let id=item.id;
+    if(existing) {
+      const alreadyImported=[...collection.values()].find(candidate=>!reserved.has(candidate.id)&&same(candidate,item));
+      if(alreadyImported) return alreadyImported.id;
+      do { id=makeId(); } while (collection.has(id)||reserved.has(id));
+    }
+    collection.set(id,{...item,id});
+    return id;
+  }
+  const countdownIds=new Set(incoming.map(item=>item.id));
+  for(const item of incoming) {
+    const existing=countdowns.get(item.id);
+    // Keep the local representative while preserving an imported item's identity when unchanged.
+    const next={...item,featured:item.featured&&(!featured||existing?.featured===true)};
+    const id=importItem(countdowns,next,countdownIds);
+    if(next.featured&&featured&&id!==item.id) countdowns.get(id).featured=false;
+    featured ||= next.featured;
+    linkMap.set(item.id,id);
+  }
+  const incomingWishes=backup.wishes??[];
+  const wishIds=new Set(incomingWishes.map(item=>item.id));
+  for(const item of incomingWishes) importItem(wishes,{...item,countdownId:linkMap.get(item.countdownId)??null},wishIds);
+  return {countdowns:[...countdowns.values()],wishes:[...wishes.values()]};
+}
+
 export function diaryText(entries, categories) {
   const names = new Map(categories.map(c => [c.id,c.name]));
   return [...entries].sort(sortDates).map(entry => [

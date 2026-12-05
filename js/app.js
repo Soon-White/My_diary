@@ -4,6 +4,7 @@ import {MOOD_COLORS} from './galaxy.js';
 import {renderCalendar} from './calendar.js';
 import {makeEditor} from './editor.js';
 import {renderRecords,renderSearch} from './records.js';
+import {renderOrbit} from './orbit.js';
 import {renderSettings} from './settings.js';
 import {button,byId,DEFAULT_PREFS,el,localDate,prefsValid} from './utils.js';
 
@@ -14,7 +15,7 @@ const dialog = byId('dialog');
 const systemTheme = matchMedia('(prefers-color-scheme:dark)');
 const routeSession = crypto.randomUUID();
 history.scrollRestoration = 'manual';
-const views = {calendar:renderCalendar,records:renderRecords,search:renderSearch,settings:renderSettings};
+const views = {calendar:renderCalendar,records:renderRecords,orbit:renderOrbit,search:renderSearch,settings:renderSettings};
 
 function loadPrefs() {
   try {
@@ -27,6 +28,7 @@ const app = {
   main, sceneCleanups:[], starEffects:new Map(), universe:null, universeYear:null, yearScroll:0, tab:'calendar', calendar:{}, query:'', editor:null, data:null, installEvent:null, registration:null,
   filters:{order:'desc',year:'',month:'',mood:'',category:'',tag:''},
   prefs:loadPrefs(),
+  orbitRoute:{menu:'countdowns',id:null}, orbitOrder:'date', wishQuery:'',
   setCalendar(date) {
     const [year,month] = date.split('-').map(Number);
     this.calendar = {year,month,selected:date};
@@ -62,8 +64,8 @@ const app = {
     this.starEffects.set(entry.date,{color:MOOD_COLORS[entry.mood]||MOOD_COLORS.none});
     this.data.entries = this.data.entries.filter(item => item.id !== entry.id);
   },
-  notify(message) {
-    notice.replaceChildren(el('p',{},message));
+  notify(message,className) {
+    notice.replaceChildren(el('p',{class:className},message));
     notice.hidden = false;
     if (this.registration?.waiting) this.announceUpdate(true);
   },
@@ -86,8 +88,24 @@ const app = {
   },
   updateRoute(push=false) {
     const state={diary:routeSession,tab:this.tab,universe:this.universe,year:this.universeYear,
-      date:this.calendar.selected,editorDate:this.editor?.date()??null};
+      date:this.calendar.selected,orbit:this.orbitRoute,editorDate:this.editor?.date()??null};
     history[push?'pushState':'replaceState'](state,'');
+  },
+  openOrbit(menu,id=null) {
+    if (this.tab==='orbit'&&this.orbitRoute.menu===menu&&this.orbitRoute.id===id) return;
+    this.tab='orbit';
+    this.universe=null;
+    this.orbitRoute={menu,id};
+    this.updateRoute(true);
+    this.render();
+    this.focusMain();
+  },
+  closeOrbitDetail(menu,group) {
+    this.orbitRoute={menu,id:null};
+    this.updateRoute();
+    this.render();
+    this.focusMain();
+    if(group) byId('wish-group-'+group)?.scrollIntoView({block:'start'});
   },
   openUniverse(view,date) {
     this.updateRoute();
@@ -130,6 +148,11 @@ const app = {
     }).catch(()=>{}).finally(()=>{if(this.exiting===animation)this.exiting=null;});
   },
   async handleHistory(state) {
+    if(dialog.open) {
+      this.updateRoute(true);
+      if(dialog.dataset.busy!=='true') dialog.close('cancel');
+      return;
+    }
     const editor=this.editor;
     const sequence=(this.historySequence||0)+1;
     this.historySequence=sequence;
@@ -146,6 +169,7 @@ const app = {
       this.setCalendar(this.returnDate||localDate());
     } else {
       this.tab=state.tab;
+      this.orbitRoute=state.orbit??{menu:'countdowns',id:null};
       this.universe=state.universe;
       this.universeYear=state.year;
       this.setCalendar(editor?.date()||this.returnDate||state.date);
@@ -161,24 +185,39 @@ const app = {
     const editor = this.editor;
     if (editor && !await editor.close()) return;
     if (editor) this.setCalendar(editor.date());
-    const push=!editor&&(this.tab!==tab||!!this.universe);
+    const push=!editor&&(this.tab!==tab||!!this.universe||tab==='orbit'&&!!this.orbitRoute.id);
     this.editor = null;
     this.universe=null;
     this.tab = tab;
+    if(tab==='orbit') this.orbitRoute={menu:this.orbitRoute.menu,id:null};
     this.updateRoute(push);
     this.render();
     this.focusMain();
   },
-  prompt(title,children,action,validate = () => true) {
+  prompt(title,children,action,validate = () => true,{cancel=true}={}) {
     if (dialog.open) return Promise.resolve(false);
     return new Promise(resolve => {
+      const dismiss=button('취소',()=>dialog.close('cancel'),{autofocus:true});
+      const accept=button(action,async ()=>{
+        if(dialog.dataset.busy==='true')return;
+        dialog.dataset.busy='true';
+        accept.disabled=dismiss.disabled=true;
+        try {if(await validate())dialog.close('accept');}
+        finally {
+          delete dialog.dataset.busy;
+          accept.disabled=dismiss.disabled=false;
+        }
+      },{class:'primary',autofocus:!cancel});
+      const guard=event=>{if(dialog.dataset.busy==='true')event.preventDefault();};
       dialog.replaceChildren(el('div',{class:'stack'},el('h2',{id:'dialog-title'},title),children,
-        el('div',{class:'row between'},button('취소',() => dialog.close('cancel'),{autofocus:true}),
-          button(action,() => { if (validate()) dialog.close('accept'); },{class:'primary'}))));
+        el('div',{class:'row between'},cancel?dismiss:null,accept)));
+      dialog.addEventListener('cancel',guard);
       dialog.addEventListener('close',() => {
         const accepted = dialog.returnValue === 'accept';
+        dialog.removeEventListener('cancel',guard);
         dialog.replaceChildren();
         resolve(accepted);
+        queueMicrotask(checkLocalDay);
       },{once:true});
       dialog.returnValue = 'cancel';
       dialog.showModal();
@@ -247,8 +286,31 @@ window.addEventListener('appinstalled',() => {
 });
 document.addEventListener('visibilitychange',() => {
   if (document.hidden) app.editor?.flush();
-  else app.registration?.update().catch(() => {});
+  else {
+    checkLocalDay();
+    app.registration?.update().catch(() => {});
+  }
 });
+let displayedDay=localDate();
+let dayTimer;
+function checkLocalDay() {
+  clearTimeout(dayTimer);
+  const now=new Date();
+  const today=localDate(now);
+  if(today!==displayedDay&&!app.editor&&!dialog.open&&app.data) {
+    displayedDay=today;
+    const scroll=window.scrollY;
+    if(app.tab==='calendar'||app.tab==='orbit') {
+      app.render();
+      window.scrollTo(0,scroll);
+    }
+  }
+  const midnight=new Date(now);
+  midnight.setHours(24,0,0,0);
+  dayTimer=setTimeout(checkLocalDay,Math.min(60_000,midnight-now+50));
+}
+window.addEventListener('focus',checkLocalDay);
+checkLocalDay();
 window.addEventListener('pagehide',() => app.editor?.flush());
 window.addEventListener('beforeunload',event => {
   if (app.editor?.hasChanges()) {

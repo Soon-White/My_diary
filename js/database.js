@@ -1,9 +1,10 @@
 import {fold} from './utils.js';
 
 export const DB_NAME = 'star-diary';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 export const DEFAULT_CATEGORIES = ['일상','생각','추억','목표','기타'].map((name,index) => ({id:'default-'+index,name}));
-const STORES = ['entries','categories','tags'];
+const ORBIT_STORES = ['countdowns','wishes'];
+const STORES = ['entries','categories','tags',...ORBIT_STORES];
 
 function upgrade(db, transaction, previousVersion) {
   if (previousVersion < 1) {
@@ -13,6 +14,7 @@ function upgrade(db, transaction, previousVersion) {
     for (const category of DEFAULT_CATEGORIES) categories.add(category);
     db.createObjectStore('tags',{keyPath:'key'});
   }
+  if(previousVersion<2) for(const name of ORBIT_STORES) db.createObjectStore(name,{keyPath:'id'});
 }
 export function openDiary(factory = indexedDB) {
   return new Promise((resolve,reject) => {
@@ -45,7 +47,7 @@ export async function readAll(db) {
   return Object.fromEntries(STORES.map(name => [name,requests[name].result]));
 }
 export function saveEntry(db, entry, expected, tags) {
-  return run(db, STORES, 'readwrite', stores => {
+  return run(db, ['entries','categories','tags'], 'readwrite', stores => {
     const current = stores.entries.get(entry.id);
     current.onsuccess = () => {
       if ((current.result?.updatedAt ?? null) !== expected) {
@@ -99,7 +101,7 @@ export function replaceData(db, data, expected) {
     const write = () => {
       for (const name of STORES) {
         stores[name].clear();
-        for (const value of data[name]) stores[name].add(value);
+        for (const value of data[name]??[]) stores[name].add(value);
       }
     };
     if (!expected) {
@@ -115,4 +117,31 @@ export function replaceData(db, data, expected) {
       };
     }
   });
+}
+
+export async function changeOrbit(db, transform) {
+  let result;
+  let failure;
+  try {
+    await run(db,ORBIT_STORES,'readwrite',stores=>{
+      const requests=ORBIT_STORES.map(name=>stores[name].getAll());
+      let remaining=requests.length;
+      for(const request of requests) request.onsuccess=()=>{
+        if(--remaining) return;
+        try {
+          const current=Object.fromEntries(ORBIT_STORES.map((name,index)=>[name,requests[index].result]));
+          result=transform(current);
+          for(const name of ORBIT_STORES) {
+            const after=new Map(result[name].map(item=>[item.id,item]));
+            for(const item of current[name]) if(!after.has(item.id)) stores[name].delete(item.id);
+            for(const item of after.values()) stores[name].put(item);
+          }
+        } catch(error) {
+          failure=error;
+          request.transaction.abort();
+        }
+      };
+    });
+  } catch(error) { throw failure||error; }
+  return result;
 }

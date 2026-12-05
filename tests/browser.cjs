@@ -280,7 +280,7 @@ test('JSON 다운로드와 교체 복원, 환경설정 복구',() => scenario(as
   await p.locator('#font-size').selectOption('18');
   const backup = await downloadFile(p,'전체 JSON 백업');
   assert.match(backup.name,/^star-diary-backup-\d{4}-\d{2}-\d{2}\.json$/);
-  assert.equal(JSON.parse(backup.content).formatVersion,1);
+  assert.equal(JSON.parse(backup.content).formatVersion,2);
   await p.locator('#font-size').selectOption('14');
   await restore(p,backup.content);
   await p.getByLabel('복원 방식').selectOption('replace');
@@ -720,6 +720,9 @@ test('첫 저장 시각과 마지막 수정 시각, 단순 열람, 시각이 없
   await tab(p,'settings');
   const old=JSON.parse((await downloadFile(p,'전체 JSON 백업')).content);
   old.appVersion='0.1.1';
+  old.formatVersion=1;
+  delete old.countdowns;
+  delete old.wishes;
   old.settings={theme:'dark',size:16};
   delete old.entries[0].createdAt;
   delete old.entries[0].updatedAt;
@@ -813,4 +816,386 @@ test('연간 스크롤 복원과 전환 중 홈 이동, 빠른 월 이동',()=>s
   await p.locator('.calendar').waitFor();
   await openGalaxy(p);
   await p.locator('.galaxy-detail').waitFor();
+}));
+
+const openOrbit = p => tab(p,'orbit');
+async function orbitMenu(p,menu) {
+  await p.locator('.orbit-tabs').getByRole('button',{name:menu,exact:true}).click();
+}
+const dialogField = (p,id) => p.locator('dialog #'+id);
+const details = p => p.locator('.orbit-detail');
+const orbitCard = (p,title) => p.locator('.orbit-card').filter({has:p.getByText(title,{exact:true})});
+async function countForm(p,title,target='2026-12-15',settings={}) {
+  await btn(p,'D-day 등록').click();
+  await dialogField(p,'countdown-title').fill(title);
+  const start=settings.start===undefined?'2026-12-05':settings.start;
+  await dialogField(p,'countdown-start').fill(start);
+  await dialogField(p,'countdown-target').fill(target);
+  if(settings.mode) await dialogField(p,'countdown-mode').selectOption(settings.mode);
+  if(settings.featured) await dialogField(p,'countdown-featured').check();
+  if(settings.repeat) await dialogField(p,'countdown-repeat').selectOption(settings.repeat);
+  if(settings.planet) await dialogField(p,'countdown-planet').selectOption(settings.planet);
+  await dialogAction(p,'저장');
+}
+async function newCountdown(p,title,target='2026-12-15',settings={}) {
+  await countForm(p,title,target,settings);
+  await details(p).getByRole('heading',{name:title,exact:true}).waitFor();
+}
+async function newWish(p,title,{target,link,create,content}={}) {
+  await btn(p,'소원 작성').click();
+  await dialogField(p,'wish-title').fill(title);
+  if(content) await dialogField(p,'wish-content').fill(content);
+  if(target) await dialogField(p,'wish-target').fill(target);
+  if(link) await dialogField(p,'wish-link').selectOption({label:link});
+  if(create) await dialogField(p,'wish-create-countdown').check();
+  await dialogAction(p,'저장');
+  await details(p).getByRole('heading',{name:title,exact:true}).waitFor();
+}
+async function orbitData(p) {
+  return p.evaluate(async()=>{
+    const {openDiary,readAll}=await import('./js/database.js');
+    const db=await openDiary();
+    try{return await readAll(db);}finally{db.close();}
+  });
+}
+async function orbitBack(p,locator='.orbit-tabs') {
+  await btn(p,'돌아가기').click();
+  await p.locator(locator).waitFor();
+}
+
+test('현지 달력 D-day, 경과일, 기념일과 DST·윤년·연도 경계',()=>scenario(async p=>{
+  const result=await p.evaluate(async()=>{
+    const {dayDifference,orbitStatus}=await import('./js/orbit-model.js');
+    const entry={mode:'countdown',repeat:'none',startDate:'2026-12-01',targetDate:'2026-12-11'};
+    const sample=dates=>dates.map(date=>orbitStatus(entry,date));
+    return {
+      crossing:sample(['2026-12-10','2026-12-11','2026-12-12']).map(x=>x.label),
+      progress:sample(['2026-11-30','2026-12-01','2026-12-06','2026-12-11','2026-12-15']).map(x=>x.progress),
+      noStart:orbitStatus({...entry,startDate:null},'2026-12-06').progress,
+      same:['2026-12-10','2026-12-11'].map(date=>orbitStatus({...entry,startDate:entry.targetDate},date).progress),
+      elapsed:['elapsed','anniversary'].map(mode=>orbitStatus({...entry,mode,targetDate:null},entry.startDate)),
+      limits:[dayDifference('2028-03-01','2028-02-28'),dayDifference('2027-01-01','2026-12-31'),
+        dayDifference('2026-03-09','2026-03-08'),dayDifference('2026-11-02','2026-11-01')]
+    };
+  });
+  assert.deepEqual(result.crossing,['D-1','D-DAY','D+1']);
+  assert.deepEqual(result.progress,[0,0,50,100,100]);
+  assert.equal(result.noStart,null);
+  assert.deepEqual(result.same,[0,100]);
+  assert.deepEqual(result.elapsed.map(x=>[x.label,x.progress]),[['0일',null],['1일',null]]);
+  assert.deepEqual(result.limits,[2,1,1,1]);
+},{timezoneId:'America/New_York'}));
+test('매년 반복과 윤일 보정, 진행률 및 자동 완료 방지',()=>scenario(async p=>{
+  const output=await p.evaluate(async()=>{
+    const {orbitStatus,annualCycle}=await import('./js/orbit-model.js');
+    const item={targetDate:'2024-02-29',startDate:null,mode:'countdown',repeat:'yearly'};
+    const days=['2025-02-27','2025-02-28','2025-03-01','2028-02-28','2028-02-29'];
+    return days.map(date=>[annualCycle(item.targetDate,date),orbitStatus(item,date)]);
+  });
+  assert.deepEqual(output.map(([cycle])=>cycle.next),['2025-02-28','2025-02-28','2026-02-28','2028-02-29','2028-02-29']);
+  assert.equal(output[0][1].label,'D-1');
+  assert.equal(output[1][1].progress,100);
+  assert.ok(output[2][1].progress<1);
+  assert.equal(output[4][1].label,'D-DAY');
+  await p.clock.setFixedTime(new Date('2026-12-12T04:00:00Z'));
+  await openOrbit(p);
+  await newCountdown(p,'지난 반복일','2026-12-11',{repeat:'yearly'});
+  assert.equal((await orbitData(p)).countdowns[0].completedAt,null);
+}));
+test('D-day 등록 검증·수정·삭제 및 사용자 순서',()=>scenario(async p=>{
+  await openOrbit(p);
+  await countForm(p,'잘못된 기간','2026-12-04');
+  await p.locator('dialog').getByText('시작일은 목표일보다 늦을 수 없어요.').waitFor();
+  assert.equal((await orbitData(p)).countdowns.length,0);
+  await dialogField(p,'countdown-target').fill('2026-12-20');
+  await dialogAction(p,'저장');
+  await details(p).getByText('잘못된 기간',{exact:true}).waitFor();
+  await btn(p,'수정').click();
+  await dialogField(p,'countdown-title').fill('수정한 궤도');
+  await dialogField(p,'countdown-planet').selectOption('amethyst');
+  await dialogAction(p,'저장');
+  await details(p).getByText('수정한 궤도',{exact:true}).waitFor();
+  await orbitBack(p);
+  await newCountdown(p,'두 번째 궤도','2026-12-27');
+  await orbitBack(p);
+  await p.locator('#orbit-order').selectOption('custom');
+  await btn(p,'두 번째 궤도 위로').click();
+  await p.locator('.orbit-card').first().getByText('두 번째 궤도',{exact:true}).waitFor();
+  await p.locator('#orbit-order').selectOption('date');
+  await p.locator('.orbit-card').first().getByText('수정한 궤도',{exact:true}).waitFor();
+  await p.locator('#orbit-order').selectOption('created');
+  await orbitCard(p,'수정한 궤도').click();
+  await btn(p,'삭제').click();
+  await dialogAction(p,'삭제');
+  await p.locator('.orbit-tabs').waitFor();
+  assert.equal((await orbitData(p)).countdowns[0].title,'두 번째 궤도');
+}));
+test('대표 D-day 하나, 홈 위젯 탐색, 완료와 완료 취소',()=>scenario(async p=>{
+  await openOrbit(p);
+  await newCountdown(p,'첫 대표','2026-12-15',{featured:true});
+  await orbitBack(p);
+  await newCountdown(p,'새 대표','2026-12-25',{featured:true});
+  assert.deepEqual((await orbitData(p)).countdowns.filter(item=>item.featured).map(item=>item.title),['새 대표']);
+  await tab(p,'calendar');
+  await p.locator('#home-countdown').getByText('새 대표',{exact:true}).click();
+  await details(p).getByText('새 대표',{exact:true}).waitFor();
+  await btn(p,'완료').click();
+  await dialogAction(p,'완료');
+  await btn(p,'완료 취소').waitFor();
+  assert.equal((await orbitData(p)).countdowns.find(item=>item.title==='새 대표').featured,false);
+  await btn(p,'완료 취소').click();
+  await dialogAction(p,'완료 취소');
+  await btn(p,'완료').waitFor();
+  assert.equal((await orbitData(p)).countdowns.find(item=>item.title==='새 대표').completedDate,null);
+}));
+test('자정 통과와 앱 복귀 시 날짜 라벨 자동 갱신',()=>scenario(async p=>{
+  await p.clock.install({time:new Date('2026-12-05T14:59:40Z')});
+  await p.reload();
+  await openOrbit(p);
+  await newCountdown(p,'자정 일정','2026-12-06');
+  await details(p).getByText('D-1',{exact:true}).waitFor();
+  await p.clock.fastForward(25_000);
+  await details(p).getByText('D-DAY',{exact:true}).waitFor();
+  await p.clock.setFixedTime(new Date('2026-12-06T16:00:00Z'));
+  await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await details(p).getByText('D+1',{exact:true}).waitFor();
+}));
+test('목표일 없는 소원 생성·수정·검색·보관·복원·삭제',()=>scenario(async p=>{
+  await openOrbit(p);
+  await orbitMenu(p,'별똥별 소원');
+  await newWish(p,'겨울의 소원',{content:'눈 내리는 날 산책하기'});
+  assert.equal((await orbitData(p)).wishes[0].targetDate,null);
+  await btn(p,'수정').click();
+  await dialogField(p,'wish-title').fill('겨울 산책');
+  await dialogAction(p,'저장');
+  await details(p).getByText('겨울 산책',{exact:true}).waitFor();
+  await btn(p,'보관').click();
+  await btn(p,'복원').waitFor();
+  await btn(p,'복원').click();
+  await btn(p,'소원 이루기').waitFor();
+  await orbitBack(p);
+  await p.locator('#wish-search').fill('눈 내리는');
+  await orbitCard(p,'겨울 산책').click();
+  await btn(p,'삭제').click();
+  await dialogAction(p,'삭제');
+  await p.getByText('밤하늘에 당신의 첫 번째 소원을 남겨 보세요.').waitFor();
+  assert.equal((await orbitData(p)).entries.length,0);
+}));
+test('달성 날짜와 소감, 별똥별 건너뛰기, 재열람 중복 없음 및 달성 취소',()=>scenario(async p=>{
+  await openOrbit(p);
+  await orbitMenu(p,'별똥별 소원');
+  await newWish(p,'완료할 소원');
+  await btn(p,'소원 이루기').click();
+  await dialogField(p,'wish-achieved-date').fill('2026-12-06');
+  await dialogField(p,'wish-reflection').fill('차근차근 이루었다.');
+  await dialogAction(p,'달성 완료');
+  await p.locator('.wish-celebration').waitFor();
+  await dialogAction(p,'건너뛰기');
+  assert.equal((await orbitData(p)).wishes[0].achievedDate,'2026-12-06');
+  await orbitCard(p,'완료할 소원').click();
+  await details(p).getByText('차근차근 이루었다.').waitFor();
+  assert.equal(await p.locator('.wish-celebration').count(),0);
+  await btn(p,'달성 취소').click();
+  await dialogAction(p,'달성 취소');
+  await btn(p,'소원 이루기').waitFor();
+  assert.deepEqual((await orbitData(p)).wishes.map(w=>[w.achievedDate,w.reflection]),[[null,'']]);
+}));
+test('소원 달성 저장 실패에서는 연출 없이 입력 유지',()=>scenario(async p=>{
+  await openOrbit(p);
+  await orbitMenu(p,'별똥별 소원');
+  await newWish(p,'보존할 소원');
+  await btn(p,'소원 이루기').click();
+  await dialogField(p,'wish-reflection').fill('실패해도 보존할 소감');
+  await p.evaluate(()=>{
+    const old=IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction=function(names,mode){
+      if(mode==='readwrite'&&names.includes('wishes'))throw new Error('의도적으로 재현한 쓰기 실패');
+      return old.apply(this,arguments);
+    };
+  });
+  await dialogAction(p,'달성 완료');
+  await p.locator('dialog').getByText('의도적으로 재현한 쓰기 실패').waitFor();
+  assert.equal(await dialogField(p,'wish-reflection').inputValue(),'실패해도 보존할 소감');
+  assert.equal(await p.locator('.wish-celebration').count(),0);
+  assert.equal((await orbitData(p)).wishes[0].status,'active');
+}));
+test('D-day와 다수 소원 연결, 선택한 항목만 완료, 삭제 시 연결만 해제',()=>scenario(async p=>{
+  await p.emulateMedia({reducedMotion:'reduce'});
+  await openOrbit(p);
+  await newCountdown(p,'공동 궤도');
+  await orbitBack(p);
+  await orbitMenu(p,'별똥별 소원');
+  await newWish(p,'첫 연결',{link:'공동 궤도'});
+  await orbitBack(p);
+  await newWish(p,'두 번째 연결',{link:'공동 궤도'});
+  await btn(p,'관련 D-day · 공동 궤도').click();
+  await btn(p,'완료').click();
+  await p.locator('dialog').getByLabel('첫 연결',{exact:true}).check();
+  await dialogAction(p,'완료');
+  await btn(p,'완료 취소').waitFor();
+  let data=await orbitData(p);
+  assert.equal(data.wishes.find(w=>w.title==='첫 연결').status,'achieved');
+  assert.equal(data.wishes.find(w=>w.title==='두 번째 연결').status,'active');
+  await btn(p,'두 번째 연결').click();
+  await btn(p,'삭제').click();
+  await dialogAction(p,'삭제');
+  await p.locator('.orbit-tabs').waitFor();
+  assert.equal((await orbitData(p)).countdowns.length,1);
+  await orbitCard(p,'첫 연결').click();
+  await btn(p,'관련 D-day · 공동 궤도').click();
+  await btn(p,'삭제').click();
+  await dialogAction(p,'삭제');
+  await p.locator('.orbit-tabs').waitFor();
+  data=await orbitData(p);
+  assert.equal(data.countdowns.length,0);
+  assert.deepEqual(data.wishes.map(w=>[w.title,w.countdownId]),[['첫 연결',null]]);
+}));
+test('소원 목표일로 D-day 생성과 독립 달성, 양방향 선택 완료',()=>scenario(async p=>{
+  await p.emulateMedia({reducedMotion:'reduce'});
+  await openOrbit(p);
+  await orbitMenu(p,'별똥별 소원');
+  await newWish(p,'새 궤도와 소원',{target:'2027-02-21',create:true});
+  await btn(p,'소원 이루기').click();
+  await dialogAction(p,'달성 완료');
+  await orbitCard(p,'새 궤도와 소원').waitFor();
+  assert.equal((await orbitData(p)).countdowns[0].completedAt,null);
+  await orbitCard(p,'새 궤도와 소원').click();
+  await btn(p,'달성 취소').click();
+  await dialogAction(p,'달성 취소');
+  await btn(p,'소원 이루기').click();
+  await dialogField(p,'wish-finish-linked').check();
+  await dialogAction(p,'달성 완료');
+  await orbitCard(p,'새 궤도와 소원').waitFor();
+  assert.ok((await orbitData(p)).countdowns[0].completedAt);
+  assert.equal(await p.locator('.wish-celebration').count(),0);
+}));
+
+test('새 데이터 JSON 백업·교체·병합의 충돌 재매핑과 구형 백업',()=>scenario(async p=>{
+  await openOrbit(p);
+  await newCountdown(p,'원본 궤도','2027-04-01',{featured:true});
+  await orbitBack(p);
+  await orbitMenu(p,'별똥별 소원');
+  await newWish(p,'원본 소원',{link:'원본 궤도'});
+  await tab(p,'settings');
+  const file=JSON.parse((await downloadFile(p,'전체 JSON 백업')).content);
+  assert.equal(file.formatVersion,2);
+  assert.ok(file.countdowns[0].featured);
+  assert.equal(file.wishes[0].countdownId,file.countdowns[0].id);
+  const conflict=structuredClone(file);
+  conflict.countdowns[0].title='다른 내용의 궤도';
+  conflict.wishes[0].title='다른 내용의 소원';
+  async function importFile(backup,mode) {
+    await restore(p,JSON.stringify(backup));
+    await p.getByLabel('복원 방식').selectOption(mode);
+    await p.locator('#notice').evaluate(node=>node.replaceChildren());
+    await dialogAction(p,'복원');
+    await p.getByText('백업을 복원했어요.').waitFor();
+  }
+  await importFile(conflict,'merge');
+  await importFile(conflict,'merge');
+  let data=await orbitData(p);
+  assert.equal(data.countdowns.length,2);
+  assert.equal(data.wishes.length,2);
+  const imported=data.countdowns.find(item=>item.title==='다른 내용의 궤도');
+  assert.notEqual(imported.id,file.countdowns[0].id);
+  assert.equal(data.wishes.find(item=>item.title==='다른 내용의 소원').countdownId,imported.id);
+  assert.equal(data.countdowns.filter(item=>item.featured).length,1);
+  const broken=structuredClone(conflict);
+  broken.countdowns[0].startDate='2027-12-01';
+  await restore(p,JSON.stringify(broken));
+  await p.getByRole('alert').getByText('백업의 D-day 또는 소원 정보가 올바르지 않습니다.').waitFor();
+  assert.equal((await orbitData(p)).countdowns.length,2);
+  const orphan=structuredClone(file);
+  orphan.countdowns=[];
+  await importFile(orphan,'replace');
+  data=await orbitData(p);
+  assert.equal(data.countdowns.length,0);
+  assert.equal(data.wishes[0].countdownId,null);
+  const legacy={...file,appVersion:'0.2.0',formatVersion:1};
+  delete legacy.countdowns; delete legacy.wishes;
+  await importFile(legacy,'merge');
+  assert.equal((await orbitData(p)).wishes.length,1);
+  await importFile(file,'replace');
+  data=await orbitData(p);
+  assert.equal(data.countdowns[0].id,data.wishes[0].countdownId);
+}));
+test('홈 위젯 켜기·끄기, 데이터 재실행, 라이트·시스템 테마와 5개 탭',()=>scenario(async p=>{
+  await openOrbit(p);
+  await newCountdown(p,'홈 목표','2027-02-21',{featured:true});
+  await tab(p,'settings');
+  await p.locator('#homeCountdown').selectOption('off');
+  await p.locator('#homeWishes').selectOption('off');
+  await p.locator('#theme').selectOption('light');
+  await p.reload();
+  assert.equal(await p.locator('#home-countdown,#home-wishes').count(),0);
+  assert.equal(await p.locator('html').getAttribute('data-theme'),'light');
+  await tab(p,'settings');
+  await p.locator('#homeCountdown').selectOption('on');
+  await p.locator('#homeWishes').selectOption('on');
+  await p.locator('#theme').selectOption('system');
+  await p.emulateMedia({colorScheme:'dark'});
+  await tab(p,'calendar');
+  await p.locator('#home-countdown').getByText('홈 목표',{exact:true}).waitFor();
+  assert.equal(await p.locator('html').getAttribute('data-theme'),'dark');
+  for(const [width,height] of [[320,700],[360,760],[412,850],[480,900],[768,1024],[850,412]]) {
+    await p.setViewportSize({width,height});
+    await openOrbit(p);
+    assert.equal(await p.locator('.tabs button').count(),5);
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    for(const item of await p.locator('.tabs button').all()){
+      const box=await item.boundingBox();
+      assert.ok(box.width>=44&&box.height>=44);
+    }
+    await tab(p,'calendar');
+  }
+  await p.locator('#home-wishes').click();
+  await p.getByRole('heading',{name:'별똥별 소원',exact:true}).waitFor();
+}));
+test('오프라인 작성·재실행, 뒤로 가기, 설치 앱 업데이트와 궤도 데이터 보존',()=>scenario(async (p,context)=>{
+  await ready(p);
+  await note(p,'업데이트 후에도 남을 일기');
+  await btn(p,'돌아가기').click();
+  await context.setOffline(true);
+  await openOrbit(p);
+  await newCountdown(p,'오프라인 D-day','2027-01-01');
+  await p.goBack();
+  await orbitMenu(p,'별똥별 소원');
+  await newWish(p,'오프라인 소원',{link:'오프라인 D-day'});
+  await p.reload();
+  await skyCount(p,1);
+  await p.locator('#home-wishes').click();
+  await orbitCard(p,'오프라인 소원').click();
+  await p.goBack();
+  await orbitCard(p,'오프라인 소원').waitFor();
+  await context.setOffline(false);
+  try {
+    workerVersion='0.3.1-test';
+    await p.evaluate(async()=>(await navigator.serviceWorker.ready).update());
+    await btn(p,'저장 후 업데이트').waitFor();
+    await Promise.all([p.waitForEvent('load'),btn(p,'저장 후 업데이트').click()]);
+    await skyCount(p,1);
+    const data=await orbitData(p);
+    assert.equal(data.wishes[0].countdownId,data.countdowns[0].id);
+    assert.equal(data.entries[0].content,'업데이트 후에도 남을 일기');
+  } finally {workerVersion=undefined;}
+}));
+test('일기 1,000개를 보존한 채 궤도 저장과 앱 애니메이션 끄기',()=>scenario(async p=>{
+  await restoreSky(p,1000,'replace');
+  await tab(p,'settings');
+  await p.locator('#galaxyMotion').selectOption('off');
+  await openOrbit(p);
+  await newCountdown(p,'대량 데이터와 함께 저장한 D-day','2027-02-01');
+  await orbitBack(p);
+  await orbitMenu(p,'별똥별 소원');
+  await newWish(p,'대량 데이터와 함께 저장한 소원',{link:'대량 데이터와 함께 저장한 D-day'});
+  await btn(p,'소원 이루기').click();
+  await dialogAction(p,'달성 완료');
+  await orbitCard(p,'대량 데이터와 함께 저장한 소원').waitFor();
+  assert.equal(await p.locator('.wish-celebration').count(),0);
+  const data=await orbitData(p);
+  assert.equal(data.entries.length,1000);
+  assert.equal(data.wishes[0].status,'achieved');
+  assert.equal(data.wishes[0].countdownId,data.countdowns[0].id);
+  await tab(p,'calendar');
+  await skyCount(p,1000);
 }));

@@ -76,7 +76,7 @@ export function renderSettings(app) {
     const mode = select([['merge','기존 데이터와 병합'],['replace','기존 데이터를 백업 내용으로 교체']],'merge');
     const conflict = select([['keep','기존 기록 유지'],['backup','백업 기록 적용']],'keep');
     const conflictField = field('같은 날짜의 일기',conflict);
-    const warning = el('p',{class:'gold',hidden:true},'교체하기 전에 기존 데이터를 JSON으로 백업하는 것을 권장해요.');
+    const warning = el('p',{class:'gold',hidden:true},'교체하기 전에 기존 데이터를 JSON으로 백업하는 것을 권장해요. 일기, 카테고리, 태그, D-day, 소원과 설정이 백업 내용으로 교체됩니다. 구버전 백업의 경우 D-day와 소원이 비워집니다.');
     conflictField.hidden = !conflicts;
     mode.addEventListener('change',() => {
       warning.hidden = mode.value !== 'replace';
@@ -84,20 +84,23 @@ export function renderSettings(app) {
     });
     const confirmed = await app.prompt('백업 복원',[
       el('p',{},'백업 일기 '+backup.entries.length+'개 · 같은 날짜 '+conflicts+'개'),
+      el('p',{class:'muted'},'D-day '+backup.countdowns.length+'개 · 소원 '+backup.wishes.length+'개'),
       field('복원 방식',mode), conflictField, warning
     ],'복원');
     if (!confirmed) return;
     const data = mode.value === 'merge' ? mergeBackup(current,backup,conflict.value === 'backup') : backup;
     await replaceData(app.db,data,current);
     app.starEffects.clear();
-    const prefsSaved = app.setPrefs(backup.settings);
+    const prefs = mode.value==='merge'&&backup.formatVersion===1
+      ? {...backup.settings,homeCountdown:app.prefs.homeCountdown,homeWishes:app.prefs.homeWishes} : backup.settings;
+    const prefsSaved = app.setPrefs(prefs);
     await app.refresh();
     app.notify(prefsSaved ? '백업을 복원했어요.' : '일기는 복원했지만 환경설정을 저장하지 못했어요.');
     app.render();
   }));
 
   const deleteAll = guarded(async () => {
-    if (!await app.confirm('전체 데이터 삭제','모든 일기와 태그, 사용자 카테고리 및 환경설정을 삭제할까요?','계속')) return;
+    if (!await app.confirm('전체 데이터 삭제','모든 일기, D-day, 소원, 태그, 사용자 카테고리와 환경설정을 삭제할까요?','계속')) return;
     if (!await app.confirm('전체 데이터 삭제 확인','이 작업은 되돌릴 수 없어요. 기본 카테고리와 기본 설정으로 초기화합니다.','모두 삭제')) return;
     await replaceData(app.db,{entries:[],tags:[],categories:DEFAULT_CATEGORIES});
     app.starEffects.clear();
@@ -124,6 +127,8 @@ export function renderSettings(app) {
       field('은하 렌더링 품질',select([['auto','자동'],['low','낮음'],['high','높음']],app.prefs.galaxyQuality,
         galaxyQuality=>update({galaxyQuality}),{id:'galaxyQuality'})),
       toggle('galaxyLegend','별 색상 범례 표시')),
+    el('section',{class:'panel stack'},el('h2',{},'홈 위젯'),
+      toggle('homeCountdown','대표 D-day 위젯'),toggle('homeWishes','별똥별 소원 위젯')),
     el('section',{class:'panel stack'},el('h2',{},'카테고리'),categories),
     el('section',{class:'panel stack'},el('h2',{},'데이터 관리'),
       el('p',{class:'muted'},'저장된 일기 '+app.data.entries.length+'개'),

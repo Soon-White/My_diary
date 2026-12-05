@@ -89,3 +89,65 @@ main[data-motion=on] .galaxy-selection h2 {animation:universe-appear 235ms ease-
 @keyframes universe-appear {from {opacity:.45;transform:translateY(4px)} to {opacity:1;transform:none}}
 @media (min-width: 700px) {.universe-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (max-width: 350px) {.galaxy-panel{padding:9px}.galaxy-heading h1{font-size:17px}}
+
+.tabs button {width:min(20%,136px); min-width:44px}
+.orbit-widgets {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.orbit-widgets:has(> :only-child) {grid-template-columns:1fr}
+.orbit-widget {
+  display:flex;align-items:center;gap:8px;min-width:0;text-align:left;padding:7px 8px;
+  background:var(--field);border-color:var(--line);min-height:66px
+}
+.orbit-widget .orbit-art {width:41px;flex-basis:41px}
+.orbit-widget .shooting-star-icon {width:31px;flex-basis:31px}
+.orbit-widget-copy,.orbit-list-copy {display:grid;gap:1px;min-width:0;line-height:1.35}
+.orbit-widget-copy strong {font-size:13px}
+.orbit-widget-copy span,.orbit-widget-copy small {font-size:11px}
+.orbit-tabs {display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:6px}
+.orbit-tabs [aria-current] {background:var(--selected);color:var(--gold);border-color:var(--blue)}
+.orbit-list-item {display:flex;gap:6px;align-items:stretch;min-width:0}
+.orbit-card {display:flex;gap:12px;align-items:center;width:100%;min-width:0;text-align:left;border-radius:13px;padding:10px 12px}
+.orbit-card .chip {justify-self:start}
+.orbit-list-copy strong {font-size:16px}
+.orbit-card .shooting-star-icon {width:38px;flex:0 0 38px}
+.orbit-reorder {display:grid;gap:4px}
+.orbit-art {display:block;width:100%;line-height:0}
+.orbit-art svg {display:block;width:100%;height:auto}
+.orbit-metric {position:relative;display:grid;justify-items:center;width:min(100%,310px);margin:auto;text-align:center}
+.orbit-reading {position:absolute;inset:0;display:grid;place-content:center;gap:0;pointer-events:none;color:#fff3d5;text-shadow:0 1px 8px #27160c}
+.orbit-value {font-size:clamp(22px,7vw,39px);line-height:1.06}
+.orbit-reading small {color:#ffe7b9;font-size:13px}
+.orbit-metric.mini {display:flex;align-items:center;gap:6px;width:auto;margin:0;flex:0 0 auto}
+.orbit-metric.mini .orbit-art {width:46px}
+.orbit-metric.mini .orbit-reading {position:static;text-align:left;color:var(--gold);text-shadow:none}
+.orbit-metric.mini .orbit-value {font-size:14px}
+.orbit-metric.mini small {color:var(--muted);font-size:10px}
+.orbit-observation {color:#e8ecf5;background:radial-gradient(ellipse at 50% 38%,#26314f,#10172b 58%,#0b1020)}
+.orbit-observation .muted,.orbit-observation dt {color:#adb9d3}
+.orbit-facts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+.orbit-facts>div {border:1px solid var(--line);border-radius:9px;padding:7px 9px}
+.orbit-observation .orbit-facts>div {border-color:#364664}
+.orbit-facts dt {font-size:12px;color:var(--muted)}
+.orbit-facts dd {margin:0;font-size:14px}
+.orbit-check {display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer}
+.orbit-check input {width:20px;height:20px;min-height:20px;flex:none;accent-color:var(--blue)}
+.planet-sample {width:64px;background:#101a32;border:1px solid #364664;border-radius:12px;padding:2px}
+.wish-sheet>.shooting-star-icon,dialog .shooting-star-icon {width:52px;height:auto}
+.wish-group {scroll-margin-top:14px}
+.wish-celebration {background:radial-gradient(ellipse at bottom,#263859,#080d1b 81%);border:1px solid #354565;border-radius:14px;overflow:hidden}
+.wish-comet {display:block;width:100%;height:auto}
+.comet-flare {animation:comet-flight 1.5s ease-out both}
+.wish-saved {animation:wish-pulse 600ms ease-out both}
+body:has(main[data-motion=off]) .wish-saved {animation:none}
+@keyframes comet-flight {
+  from {transform:translate(-139px,42px) rotate(7deg);opacity:0}
+  22% {opacity:1}
+  74% {opacity:.94}
+  to {transform:translate(179px,-43px) rotate(-6deg);opacity:0}
+}
+@keyframes wish-pulse {from {opacity:.55} 55% {text-shadow:0 0 12px #e6d5a8} to {opacity:1}}
+@media(max-width:360px) {
+  .orbit-widgets {gap:5px}
+  .orbit-widget {gap:4px;padding-inline:5px}
+  .orbit-widget .orbit-art,.orbit-widget .shooting-star-icon {width:26px;flex-basis:26px}
+  .orbit-card {gap:7px;padding-inline:7px}
+}
