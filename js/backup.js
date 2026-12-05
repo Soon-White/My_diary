@@ -1,4 +1,4 @@
-import {VERSION, MOODS, fold, tagsFrom, validDate, prefsValid, sortDates, moodFor, download, localDate} from './utils.js';
+import {DEFAULT_PREFS, VERSION, MOODS, fold, tagsFrom, validDate, prefsValid, sortDates, moodFor, download, localDate} from './utils.js';
 
 const FORMAT = 1;
 const nonempty = value => typeof value === 'string' && value.trim() !== '';
@@ -27,17 +27,18 @@ export function parseBackup(raw) {
   if (!entries.every(e => nonempty(e.id) && validDate(e.date) && typeof e.title === 'string' &&
       typeof e.content === 'string' && (e.mood === null || MOODS.some(([id]) => id === e.mood)) &&
       (e.categoryId === null || categoryIds.has(e.categoryId)) && Array.isArray(e.tags) &&
-      e.tags.every(nonempty) && validTime(e.createdAt) && validTime(e.updatedAt) &&
-      Date.parse(e.createdAt) <= Date.parse(e.updatedAt)) ||
+      e.tags.every(nonempty) && (e.createdAt == null || validTime(e.createdAt)) &&
+      (e.updatedAt == null || validTime(e.updatedAt)) &&
+      (e.createdAt == null || e.updatedAt == null || Date.parse(e.createdAt) <= Date.parse(e.updatedAt))) ||
       !unique(entries.map(e => e.id)) || !unique(entries.map(e => e.date))) {
     throw new Error('백업의 일기 항목에 잘못된 값이나 중복 날짜가 있습니다.');
   }
   return {
     entries:entries.map(({id,date,title,content,mood,categoryId,tags,createdAt,updatedAt}) =>
-      ({id,date,title,content,mood,categoryId,tags:tagsFrom(tags),createdAt,updatedAt})),
+      ({id,date,title,content,mood,categoryId,tags:tagsFrom(tags),createdAt:createdAt??null,updatedAt:updatedAt??null})),
     categories:categories.map(({id,name}) => ({id,name:name.trim()})),
     tags:tagObjects([...tags.map(t => t.name), ...entries.flatMap(e => e.tags)]),
-    settings:{theme:settings.theme,size:settings.size}
+    settings:Object.fromEntries(Object.entries(DEFAULT_PREFS).map(([key,value])=>[key,settings[key]??value]))
   };
 }
 export function mergeBackup(current, backup, preferBackup, makeId = () => crypto.randomUUID()) {

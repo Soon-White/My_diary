@@ -1,18 +1,21 @@
+import {diaryMetadata,moonButton} from './moon.js';
 import {deleteEntry,saveEntry} from './database.js';
 import {downloadText,tagObjects} from './backup.js';
-import {button,el,entryTitle,field,fold,formatDate,moodFor,MOODS,select,tagsFrom,validDate} from './utils.js';
+import {button,el,entryTitle,field,fold,moodFor,MOODS,select,tagsFrom,validDate} from './utils.js';
 
 export function makeEditor(app,date) {
   let saved = app.data.entries.find(e => e.date === date);
-  const initial = new Date().toISOString();
   let draft = saved ? {...saved,tags:[...saved.tags]} : {
-    id:crypto.randomUUID(),date,title:'',content:'',mood:null,categoryId:null,tags:[],createdAt:initial,updatedAt:initial
+    id:crypto.randomUUID(),date,title:'',content:'',mood:null,categoryId:null,tags:[],createdAt:null,updatedAt:null
   };
   let revision = 0, committed = 0, timer, writing, deleting = false, closing = false;
   const status = el('span',{role:'status',id:'save-status'},saved ? '저장 완료' : '작성 중');
   const stamp = el('span',{id:'save-time'});
   const count = el('span',{id:'character-count'});
-  const setStamp = () => { stamp.textContent = saved ? '마지막 저장 '+new Date(saved.updatedAt).toLocaleTimeString('ko-KR') : ''; };
+  const metadata = el('div',{class:'entry-metadata stack'});
+  const updateMetadata = () => metadata.replaceChildren(diaryMetadata(saved,validDate(draft.date)?draft.date:date,true),validDate(draft.date)?moonButton(app,draft.date):null);
+  updateMetadata();
+  const setStamp = () => { stamp.textContent = saved?.updatedAt ? '마지막 저장 '+new Date(saved.updatedAt).toLocaleTimeString('ko-KR') : ''; };
   setStamp();
 
   const dateInput = el('input',{id:'entry-date',type:'date',value:date,min:'0001-01-01',max:'9999-12-31',required:true});
@@ -32,7 +35,7 @@ export function makeEditor(app,date) {
     if (!await flush() || !saved) return;
     const mood = moodFor(saved.mood);
     await app.prompt(entryTitle(saved), [
-      el('p',{class:'eyebrow'},formatDate(saved.date)),
+      diaryMetadata(saved,saved.date),
       el('div',{class:'chips'},
         mood ? el('span',{class:'chip'},mood[1]+' '+mood[2]) : null,
         el('span',{class:'chip'},app.categoryName(saved.categoryId)),
@@ -70,7 +73,11 @@ export function makeEditor(app,date) {
     if (JSON.stringify(next) !== JSON.stringify(draft.tags)) change({tags:next});
     drawTags();
   }
+  const fields = ['date','title','content','mood','categoryId','tags'];
+  const equivalent = (left,right,key) => key==='tags'
+    ? JSON.stringify(left.tags)===JSON.stringify(right.tags) : left[key]===right[key];
   function change(values) {
+    if (Object.keys(values).every(key=>equivalent(draft,values,key))) return;
     Object.assign(draft,values);
     revision++;
     status.textContent = '작성 중';
@@ -91,8 +98,16 @@ export function makeEditor(app,date) {
       status.textContent = '작성 중';
       return Promise.resolve(true);
     }
+    if (saved && fields.every(key=>equivalent(saved,draft,key))) {
+      committed = revision;
+      status.textContent = '저장 완료';
+      status.classList.remove('error');
+      return Promise.resolve(true);
+    }
     const target = revision;
-    const entry = {...draft, updatedAt:new Date(Math.max(Date.now(),saved ? Date.parse(saved.updatedAt)+1 : Date.parse(initial))).toISOString()};
+    const previousTime = Date.parse(saved?.updatedAt);
+    const time = new Date(Math.max(Date.now(),Number.isFinite(previousTime)?previousTime+1:0)).toISOString();
+    const entry = {...draft,createdAt:saved?saved.createdAt??null:time,updatedAt:time};
     status.textContent = '저장 중';
     const entryTags = tagObjects(entry.tags);
     writing = saveEntry(app.db,entry,saved?.updatedAt ?? null,entryTags).then(() => {
@@ -102,6 +117,7 @@ export function makeEditor(app,date) {
       app.putEntry(entry,entryTags,isNew);
       setStamp();
       updateActions();
+      updateMetadata();
       status.textContent = revision === committed ? '저장 완료' : '작성 중';
       status.classList.remove('error');
       return true;
@@ -141,7 +157,7 @@ export function makeEditor(app,date) {
     try { return await flush(); }
     finally { closing = false; }
   }
-  dateInput.addEventListener('input',() => change({date:dateInput.value}));
+  dateInput.addEventListener('input',() => {change({date:dateInput.value});if(validDate(draft.date))updateMetadata();});
   title.addEventListener('input',() => change({title:title.value}));
   content.addEventListener('input',() => { change({content:content.value}); updateCount(); });
   tagInput.addEventListener('keydown',event => {
@@ -151,9 +167,10 @@ export function makeEditor(app,date) {
   drawTags();
   const heading = el('h1',{},saved ? '일기 편집' : '새 일기');
   const node = el('section',{class:'stack'},
-    el('div',{class:'row between'},heading,button('돌아가기',() => app.navigate(app.tab))),
+    el('div',{class:'row between'},heading,button('돌아가기',() => app.back())),
     el('div',{class:'panel stack'},
       el('div',{class:'grid'},field('날짜',dateInput),field('카테고리',category)),
+      metadata,
       field('제목',title),field('본문',content),
       el('div',{class:'row between muted'},el('small',{},status),el('small',{},count)),
       el('small',{},stamp),

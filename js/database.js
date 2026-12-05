@@ -67,7 +67,7 @@ export function deleteEntry(db, entry) {
   return run(db, ['entries'], 'readwrite', ({entries}) => {
     const request = entries.get(entry.id);
     request.onsuccess = () => {
-      if (request.result?.updatedAt === entry.updatedAt) entries.delete(entry.id);
+      if (request.result && (request.result.updatedAt ?? null) === (entry.updatedAt ?? null)) entries.delete(entry.id);
       else request.transaction.abort();
     };
   });
@@ -89,7 +89,7 @@ export function deleteCategory(db,id) {
     request.onsuccess = () => {
       const cursor = request.result;
       if (!cursor) return;
-      if (cursor.value.categoryId === id) cursor.update({...cursor.value, categoryId:null, updatedAt:new Date(Math.max(Date.now(), Date.parse(cursor.value.updatedAt)+1)).toISOString()});
+      if (cursor.value.categoryId === id) cursor.update({...cursor.value, categoryId:null, updatedAt:new Date(Math.max(Date.now(), (Date.parse(cursor.value.updatedAt)||0)+1)).toISOString()});
       cursor.continue();
     };
   });

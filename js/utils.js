@@ -1,4 +1,4 @@
-export const VERSION = '0.1.1';
+export const VERSION = '0.2.0';
 export const MOODS = [
   ['full', '🌕', '보름달', '매우 좋음'],
   ['waxing', '🌓', '상현달', '좋음'],
@@ -6,7 +6,7 @@ export const MOODS = [
   ['crescent', '🌙', '초승달', '좋지 않음'],
   ['new', '🌑', '삭', '매우 좋지 않음']
 ];
-export const DEFAULT_PREFS = {theme:'dark', size:16};
+export const DEFAULT_PREFS = {theme:'dark', size:16, galaxyMotion:true, galaxyGlow:true, galaxyQuality:'auto', galaxyLegend:true};
 export const byId = id => document.getElementById(id);
 export const pad = n => String(n).padStart(2, '0');
 export const localDate = (date = new Date()) =>
@@ -54,5 +54,7 @@ export function download(filename, type, content) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 export function prefsValid(prefs) {
-  return prefs && ['dark','light','system'].includes(prefs.theme) && [14,16,18,20,22].includes(prefs.size);
+  return prefs && ['dark','light','system'].includes(prefs.theme) && [14,16,18,20,22].includes(prefs.size) &&
+    ['galaxyMotion','galaxyGlow','galaxyLegend'].every(key=>prefs[key]===undefined||typeof prefs[key]==='boolean') &&
+    (prefs.galaxyQuality===undefined||['auto','low','high'].includes(prefs.galaxyQuality));
 }

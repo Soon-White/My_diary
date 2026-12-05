@@ -1,5 +1,6 @@
 import {openDiary,readAll} from './database.js';
-import {createNightSky} from './night-sky.js';
+import {renderGalaxyDetail,renderYear} from './universe.js';
+import {MOOD_COLORS} from './galaxy.js';
 import {renderCalendar} from './calendar.js';
 import {makeEditor} from './editor.js';
 import {renderRecords,renderSearch} from './records.js';
@@ -11,17 +12,19 @@ const main = byId('main');
 const notice = byId('notice');
 const dialog = byId('dialog');
 const systemTheme = matchMedia('(prefers-color-scheme:dark)');
+const routeSession = crypto.randomUUID();
+history.scrollRestoration = 'manual';
 const views = {calendar:renderCalendar,records:renderRecords,search:renderSearch,settings:renderSettings};
 
 function loadPrefs() {
   try {
     const saved = JSON.parse(localStorage.getItem(PREF_KEY));
-    if (prefsValid(saved)) return saved;
+    if (prefsValid(saved)) return {...DEFAULT_PREFS,...saved};
   } catch { /* The default theme is also available when storage is disabled. */ }
   return {...DEFAULT_PREFS};
 }
 const app = {
-  main, sky:createNightSky(), tab:'calendar', calendar:{}, query:'', editor:null, data:null, installEvent:null, registration:null,
+  main, sceneCleanups:[], starEffects:new Map(), universe:null, universeYear:null, yearScroll:0, tab:'calendar', calendar:{}, query:'', editor:null, data:null, installEvent:null, registration:null,
   filters:{order:'desc',year:'',month:'',mood:'',category:'',tag:''},
   prefs:loadPrefs(),
   setCalendar(date) {
@@ -29,7 +32,7 @@ const app = {
     this.calendar = {year,month,selected:date};
   },
   setPrefs(prefs) {
-    this.prefs = {...prefs};
+    this.prefs = {...DEFAULT_PREFS,...prefs};
     this.applyPrefs();
     try { localStorage.setItem(PREF_KEY,JSON.stringify(this.prefs)); return true; }
     catch { return false; }
@@ -43,7 +46,9 @@ const app = {
   async refresh() { this.data = await readAll(this.db); },
   categoryName(id) { return this.data.categories.find(c => c.id === id)?.name || '미분류'; },
   putEntry(entry,tags,isNew) {
-    if (isNew) this.sky.added(entry.id);
+    if (isNew) this.starEffects.set(entry.date,'add');
+    const previous = this.data.entries.find(item=>item.id===entry.id);
+    if (previous && previous.date!==entry.date) this.starEffects.delete(previous.date);
     if (!this.persistenceRequested && navigator.storage?.persist) {
       this.persistenceRequested = true;
       navigator.storage.persist().catch(() => {});
@@ -54,7 +59,7 @@ const app = {
     this.data.tags = [...names.values()].sort((a,b) => a.name.localeCompare(b.name,'ko'));
   },
   removeEntry(entry) {
-    this.sky.removed(entry);
+    this.starEffects.set(entry.date,{color:MOOD_COLORS[entry.mood]||MOOD_COLORS.none});
     this.data.entries = this.data.entries.filter(item => item.id !== entry.id);
   },
   notify(message) {
@@ -68,32 +73,99 @@ const app = {
   },
   render() {
     if (!this.data) return;
-    main.replaceChildren(this.editor?.node || views[this.tab](this));
-    byId('today').hidden = this.tab !== 'calendar' || !!this.editor;
+    for (const cleanup of this.sceneCleanups.splice(0)) cleanup();
+    const view = this.tab==='calendar' && this.universe==='year' ? renderYear :
+      this.tab==='calendar' && this.universe==='galaxy' ? renderGalaxyDetail : views[this.tab];
+    main.dataset.motion = this.prefs.galaxyMotion ? 'on' : 'off';
+    main.replaceChildren(this.editor?.node || view(this));
+    byId('today').hidden = this.tab !== 'calendar' || !!this.editor || !!this.universe;
     for (const tab of document.querySelectorAll('[data-tab]')) {
       if (tab.dataset.tab === this.tab) tab.setAttribute('aria-current','page');
       else tab.removeAttribute('aria-current');
     }
   },
+  updateRoute(push=false) {
+    const state={diary:routeSession,tab:this.tab,universe:this.universe,year:this.universeYear,
+      date:this.calendar.selected,editorDate:this.editor?.date()??null};
+    history[push?'pushState':'replaceState'](state,'');
+  },
+  openUniverse(view,date) {
+    this.updateRoute();
+    if(view==='year') {
+      this.universeYear=this.calendar.year;
+      this.yearScroll=0;
+    }
+    if(date) this.setCalendar(date);
+    this.universe=view;
+    this.updateRoute(true);
+    this.render();
+    this.focusMain();
+  },
   openEditor(date) {
     if (this.editor) return;
+    this.updateRoute();
     this.editor = makeEditor(this,date);
+    this.updateRoute(true);
     this.render();
     this.focusMain();
   },
   leaveEditor(date,message) {
     this.editor = null;
-    this.setCalendar(date);
+    this.returnDate=date;
+    this.back();
+    if (message) this.notify(message);
+  },
+  back() {
+    if (this.exiting) return;
+    const surface=!this.editor&&this.universe==='galaxy'&&this.prefs.galaxyMotion&&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches && main.querySelector('.galaxy-surface');
+    if(!surface) { history.back(); return; }
+    const animation=surface.animate([{transform:'scale(1)',opacity:1},{transform:'scale(.82)',opacity:0.25}],
+      {duration:480,easing:'ease-in',fill:'forwards'});
+    const original=history.state;
+    this.exiting=animation;
+    animation.finished.then(()=>{
+      if(surface.isConnected&&history.state?.universe===original.universe&&history.state?.date===original.date) history.back();
+      else animation.cancel();
+    }).catch(()=>{}).finally(()=>{if(this.exiting===animation)this.exiting=null;});
+  },
+  async handleHistory(state) {
+    const editor=this.editor;
+    const sequence=(this.historySequence||0)+1;
+    this.historySequence=sequence;
+    if (editor) this.historySave ??= editor.close().finally(()=>{this.historySave=null;});
+    const saved=!editor||await this.historySave;
+    if(sequence!==this.historySequence) return;
+    if(!saved) {
+      if (this.editor===editor) this.updateRoute(true);
+      return;
+    }
+    if (state?.diary!==routeSession) {
+      this.tab='calendar';
+      this.universe=null;
+      this.setCalendar(this.returnDate||localDate());
+    } else {
+      this.tab=state.tab;
+      this.universe=state.universe;
+      this.universeYear=state.year;
+      this.setCalendar(editor?.date()||this.returnDate||state.date);
+    }
+    this.returnDate=null;
+    this.editor=state?.diary===routeSession&&state.editorDate?makeEditor(this,state.editorDate):null;
+    this.updateRoute();
     this.render();
     this.focusMain();
-    if (message) this.notify(message);
+    if(this.universe==='year'&&!this.editor) window.scrollTo(0,this.yearScroll);
   },
   async navigate(tab) {
     const editor = this.editor;
     if (editor && !await editor.close()) return;
     if (editor) this.setCalendar(editor.date());
+    const push=!editor&&(this.tab!==tab||!!this.universe);
     this.editor = null;
+    this.universe=null;
     this.tab = tab;
+    this.updateRoute(push);
     this.render();
     this.focusMain();
   },
@@ -160,6 +232,8 @@ async function registerOffline() {
   } catch { app.notify('오프라인 파일을 저장하지 못했어요. 온라인에서 다시 열어 주세요.'); }
 }
 app.setCalendar(localDate());
+app.updateRoute();
+window.addEventListener('popstate',event=>app.handleHistory(event.state));
 app.applyPrefs();
 systemTheme.addEventListener('change',() => app.applyPrefs());
 window.addEventListener('beforeinstallprompt',event => {
@@ -199,6 +273,7 @@ document.addEventListener('focusin',checkKeyboard);
 document.addEventListener('focusout',() => requestAnimationFrame(checkKeyboard));
 byId('today').addEventListener('click',() => {
   app.setCalendar(localDate());
+  app.updateRoute();
   app.render();
 });
 for (const tab of document.querySelectorAll('[data-tab]')) {

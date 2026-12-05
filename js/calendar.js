@@ -1,4 +1,6 @@
 import {button,dateObject,el,formatDate,localDate,monthLength,pad} from './utils.js';
+import {renderGalaxyHome} from './universe.js';
+import {moonButton} from './moon.js';
 import {entryCard} from './records.js';
 
 export function renderCalendar(app) {
@@ -11,7 +13,7 @@ export function renderCalendar(app) {
   const detail = el('section',{class:'panel stack','aria-label':'선택한 날짜의 일기'});
   const renderDetail = date => {
     const entry = entries.get(date);
-    detail.replaceChildren(el('h2',{},formatDate(date)), entry
+    detail.replaceChildren(el('h2',{},formatDate(date)), moonButton(app,date), entry
       ? entryCard(app,entry)
       : el('p',{class:'muted'},'아직 이 날의 별은 기록되지 않았어요.'),
     button(entry ? '일기 편집' : '일기 쓰기',() => app.openEditor(date),{class:'primary'}));
@@ -22,6 +24,7 @@ export function renderCalendar(app) {
     const control = button(String(day),() => {
       dayButtons.get(app.calendar.selected)?.setAttribute('aria-pressed','false');
       app.calendar.selected = key;
+      app.updateRoute();
       control.setAttribute('aria-pressed','true');
       renderDetail(key);
     }, {class:key === today ? 'today' : '', 'aria-label':formatDate(key)+(written ? ', 일기 있음' : ''),
@@ -36,11 +39,12 @@ export function renderCalendar(app) {
     if (date.getFullYear() < 1 || date.getFullYear() > 9999) return;
     const day = Math.min(Number(selected.slice(-2)),monthLength(date.getFullYear(),date.getMonth()+1));
     app.setCalendar(localDate(dateObject(date.getFullYear(),date.getMonth()+1,day)));
+    app.updateRoute();
     app.render();
     app.main.querySelector(offset < 0 ? '#prev-month' : '#next-month')?.focus();
   }
   return el('div',{class:'stack'},
-    app.sky.update(app.data.entries),
+    renderGalaxyHome(app),
     el('section',{class:'panel calendar','aria-label':'월간 달력'},
       el('div',{class:'row between month'},
         button('‹',() => move(-1),{id:'prev-month','aria-label':'이전 달',disabled:year===1 && month===1}),

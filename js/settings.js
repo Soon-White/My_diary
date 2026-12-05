@@ -24,6 +24,8 @@ export function renderSettings(app) {
   const update = patch => {
     if (!app.setPrefs({...app.prefs,...patch})) error.textContent = '이 브라우저에서 환경설정을 저장하지 못했어요.';
   };
+  const toggle = (key,label) => field(label,select([['on','켜기'],['off','끄기']],app.prefs[key]?'on':'off',
+    value=>update({[key]:value==='on'}),{id:key}));
   const categories = el('div',{class:'stack'});
   const restoreInput = el('input',{id:'restore-file',type:'file',accept:'.json,application/json',hidden:true});
 
@@ -87,6 +89,7 @@ export function renderSettings(app) {
     if (!confirmed) return;
     const data = mode.value === 'merge' ? mergeBackup(current,backup,conflict.value === 'backup') : backup;
     await replaceData(app.db,data,current);
+    app.starEffects.clear();
     const prefsSaved = app.setPrefs(backup.settings);
     await app.refresh();
     app.notify(prefsSaved ? '백업을 복원했어요.' : '일기는 복원했지만 환경설정을 저장하지 못했어요.');
@@ -97,6 +100,7 @@ export function renderSettings(app) {
     if (!await app.confirm('전체 데이터 삭제','모든 일기와 태그, 사용자 카테고리 및 환경설정을 삭제할까요?','계속')) return;
     if (!await app.confirm('전체 데이터 삭제 확인','이 작업은 되돌릴 수 없어요. 기본 카테고리와 기본 설정으로 초기화합니다.','모두 삭제')) return;
     await replaceData(app.db,{entries:[],tags:[],categories:DEFAULT_CATEGORIES});
+    app.starEffects.clear();
     const prefsSaved = app.setPrefs(DEFAULT_PREFS);
     await app.refresh();
     app.notify(prefsSaved ? '전체 데이터를 삭제했어요.' : '일기는 삭제했지만 환경설정을 초기화하지 못했어요.');
@@ -115,6 +119,11 @@ export function renderSettings(app) {
       field('테마',select(themeOptions,app.prefs.theme,theme => update({theme}),{id:'theme'})),
       field('본문 글자 크기',select(sizeOptions,app.prefs.size,size => update({size:Number(size)}),{id:'font-size'})),
       el('p',{class:'diary-text',id:'font-preview'},'오늘의 이야기를 별 하나로 남겨요.')),
+    el('section',{class:'panel stack'},el('h2',{},'우주 시각화'),
+      toggle('galaxyMotion','은하 애니메이션'),toggle('galaxyGlow','별 발광 효과'),
+      field('은하 렌더링 품질',select([['auto','자동'],['low','낮음'],['high','높음']],app.prefs.galaxyQuality,
+        galaxyQuality=>update({galaxyQuality}),{id:'galaxyQuality'})),
+      toggle('galaxyLegend','별 색상 범례 표시')),
     el('section',{class:'panel stack'},el('h2',{},'카테고리'),categories),
     el('section',{class:'panel stack'},el('h2',{},'데이터 관리'),
       el('p',{class:'muted'},'저장된 일기 '+app.data.entries.length+'개'),
