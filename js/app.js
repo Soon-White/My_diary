@@ -1,4 +1,5 @@
 import {openDiary,readAll} from './database.js';
+import {createNightSky} from './night-sky.js';
 import {renderCalendar} from './calendar.js';
 import {makeEditor} from './editor.js';
 import {renderRecords,renderSearch} from './records.js';
@@ -20,7 +21,7 @@ function loadPrefs() {
   return {...DEFAULT_PREFS};
 }
 const app = {
-  main, tab:'calendar', calendar:{}, query:'', editor:null, data:null, installEvent:null, registration:null,
+  main, sky:createNightSky(), tab:'calendar', calendar:{}, query:'', editor:null, data:null, installEvent:null, registration:null,
   filters:{order:'desc',year:'',month:'',mood:'',category:'',tag:''},
   prefs:loadPrefs(),
   setCalendar(date) {
@@ -41,7 +42,8 @@ const app = {
   },
   async refresh() { this.data = await readAll(this.db); },
   categoryName(id) { return this.data.categories.find(c => c.id === id)?.name || '미분류'; },
-  putEntry(entry,tags) {
+  putEntry(entry,tags,isNew) {
+    if (isNew) this.sky.added(entry.id);
     if (!this.persistenceRequested && navigator.storage?.persist) {
       this.persistenceRequested = true;
       navigator.storage.persist().catch(() => {});
@@ -50,6 +52,10 @@ const app = {
     const names = new Map(this.data.tags.map(t => [t.key,t]));
     for (const tag of tags) names.set(tag.key,tag);
     this.data.tags = [...names.values()].sort((a,b) => a.name.localeCompare(b.name,'ko'));
+  },
+  removeEntry(entry) {
+    this.sky.removed(entry);
+    this.data.entries = this.data.entries.filter(item => item.id !== entry.id);
   },
   notify(message) {
     notice.replaceChildren(el('p',{},message));

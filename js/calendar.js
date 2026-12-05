@@ -40,10 +40,11 @@ export function renderCalendar(app) {
     app.main.querySelector(offset < 0 ? '#prev-month' : '#next-month')?.focus();
   }
   return el('div',{class:'stack'},
+    app.sky.update(app.data.entries),
     el('section',{class:'panel calendar','aria-label':'월간 달력'},
       el('div',{class:'row between month'},
         button('‹',() => move(-1),{id:'prev-month','aria-label':'이전 달',disabled:year===1 && month===1}),
-        el('h1',{'aria-live':'polite'},year+'년 '+month+'월'),
+        el('h2',{'aria-live':'polite'},year+'년 '+month+'월'),
         button('›',() => move(1),{id:'next-month','aria-label':'다음 달',disabled:year===9999 && month===12})),
       el('div',{class:'week'},[...'일월화수목금토'].map(day => el('span',{},day))),
       el('div',{class:'days'},days),

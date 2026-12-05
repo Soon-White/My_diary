@@ -96,9 +96,10 @@ export function makeEditor(app,date) {
     status.textContent = '저장 중';
     const entryTags = tagObjects(entry.tags);
     writing = saveEntry(app.db,entry,saved?.updatedAt ?? null,entryTags).then(() => {
+      const isNew = !saved;
       saved = entry;
       committed = target;
-      app.putEntry(entry,entryTags);
+      app.putEntry(entry,entryTags,isNew);
       setStamp();
       updateActions();
       status.textContent = revision === committed ? '저장 완료' : '작성 중';
@@ -128,7 +129,7 @@ export function makeEditor(app,date) {
     if (writing) await writing;
     try {
       await deleteEntry(app.db,saved);
-      app.data.entries = app.data.entries.filter(e => e.id !== saved.id);
+      app.removeEntry(saved);
       app.leaveEditor(saved.date,'일기를 삭제했어요.');
     } catch {
       failed('일기를 삭제하지 못했어요. 다른 탭의 변경 사항을 확인해 주세요.');

@@ -1,11 +1,11 @@
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const PREFIX = 'star-diary-shell-';
 const CACHE = PREFIX + VERSION;
 const ROOT = new URL('./', self.location.href);
 const FILES = [
   './index.html', './manifest.webmanifest', './css/styles.css',
   './js/app.js', './js/utils.js', './js/database.js', './js/backup.js',
-  './js/calendar.js', './js/editor.js', './js/records.js', './js/settings.js',
+  './js/calendar.js', './js/night-sky.js', './js/editor.js', './js/records.js', './js/settings.js',
   './assets/constellation.svg', './assets/icons/icon-192.png',
   './assets/icons/icon-512.png', './assets/icons/maskable-512.png'
 ].map(path => new URL(path, ROOT).href);

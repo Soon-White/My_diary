@@ -20,7 +20,7 @@ before(async () => {
       const file = path.resolve(root,relative);
       if (!file.startsWith(root+path.sep)) throw new Error('invalid path');
       let body = await fs.readFile(file);
-      if (relative === 'sw.js' && workerVersion) body = body.toString().replace("VERSION = '0.1.0'", "VERSION = '"+workerVersion+"'");
+      if (relative === 'sw.js' && workerVersion) body = body.toString().replace(/VERSION = '[^']+'/, "VERSION = '"+workerVersion+"'");
       response.writeHead(200,{'Content-Type':types[path.extname(file)] || 'text/plain','Cache-Control':'no-store'});
       response.end(body);
     } catch { response.writeHead(404).end(); }
@@ -133,14 +133,14 @@ test('날짜별 고유 인덱스와 저장 실패 시 초안 유지',() => scena
   assert.deepEqual(inspection,[1,true]);
 }));
 test('월 이동과 오늘 복귀',() => scenario(async p => {
-  const month = await p.locator('.month h1').innerText();
+  const month = await p.locator('.month h2').innerText();
   await btn(p,'이전 달').click();
-  assert.notEqual(await p.locator('.month h1').innerText(),month);
+  assert.notEqual(await p.locator('.month h2').innerText(),month);
   await btn(p,'다음 달').click();
-  assert.equal(await p.locator('.month h1').innerText(),month);
+  assert.equal(await p.locator('.month h2').innerText(),month);
   await btn(p,'다음 달').click();
   await btn(p,'오늘').click();
-  assert.equal(await p.locator('.month h1').innerText(),month);
+  assert.equal(await p.locator('.month h2').innerText(),month);
 }));
 test('윤년과 월말, 미래 날짜 저장',() => scenario(async p => {
   const lengths = await p.evaluate(async () => {
@@ -336,10 +336,13 @@ test('개별 및 전체 TXT 다운로드와 UTF-8 본문',() => scenario(async p
 }));
 test('오프라인 콜드 실행과 캐시된 전체 화면',() => scenario(async (p,context) => {
   await ready(p);
+  await note(p,'오프라인에서 볼 별');
+  await btn(p,'돌아가기').click();
   await context.setOffline(true);
   const offline = await context.newPage();
   await offline.goto(base);
   await offline.locator('.calendar').waitFor();
+  await skyCount(offline,1);
   for (const name of ['records','search','settings','calendar']) await tab(offline,name);
   await offline.close();
 }));
@@ -396,11 +399,12 @@ test('서비스 워커 업데이트 전 편집 저장과 IndexedDB 유지',() =>
   await ready(p);
   await note(p,'업데이트 전에 저장한 일기');
   try {
-    workerVersion = '0.1.1-test';
+    workerVersion = '0.1.2-test';
     await p.evaluate(async () => (await navigator.serviceWorker.ready).update());
     await btn(p,'저장 후 업데이트').waitFor();
     await p.locator('#entry-content').fill('업데이트 직전 변경 내용');
     await Promise.all([p.waitForEvent('load'),btn(p,'저장 후 업데이트').click()]);
+    await skyCount(p,1);
     await editing(p,'업데이트 직전 변경 내용');
   } finally { workerVersion = undefined; }
 }));
@@ -438,4 +442,132 @@ test('전체 삭제의 두 번째 확인 취소 시 데이터 유지',() => scen
   await dialogAction(p,'계속');
   await dialogAction(p,'취소');
   await p.getByText('저장된 일기 1개').waitFor();
+}));
+
+const sky = p => p.locator('.night-sky canvas');
+const skyCount = (p,total) => p.locator('.sky-count').getByText(total.toLocaleString('ko-KR')+'개의 별',{exact:true}).waitFor();
+
+async function drawing(page, count, fullyVisible = false) {
+  await page.waitForFunction(({count,fullyVisible}) => window.skyPaint?.length === count &&
+    (!fullyVisible || window.skyPaint.every(([,blur,alpha]) => blur === 0 && alpha > 0.5)), {count,fullyVisible});
+  return page.evaluate(() => window.skyPaint);
+}
+async function instrumentSky(context) {
+  await context.addInitScript(() => {
+    const prototype = CanvasRenderingContext2D.prototype;
+    const {clearRect,fill,moveTo,arc} = prototype;
+    let x, y;
+    const isSky = context => context.canvas.matches('.night-sky canvas');
+    prototype.clearRect = function(...args) {
+      if (isSky(this)) window.skyPaint = [];
+      return clearRect.apply(this,args);
+    };
+    prototype.moveTo = function(left,top) {
+      if (isSky(this)) [x,y] = [left,top];
+      return moveTo.apply(this,arguments);
+    };
+    prototype.arc = function(left,top) {
+      if (isSky(this)) [x,y] = [left,top];
+      return arc.apply(this,arguments);
+    };
+    prototype.fill = function(...args) {
+      if (isSky(this)) window.skyPaint.push([[x,y],this.shadowBlur,this.globalAlpha,this.fillStyle]);
+      return fill.apply(this,args);
+    };
+  });
+}
+async function generatedBackup(p,count) {
+  return p.evaluate(async count => {
+    const {DEFAULT_CATEGORIES} = await import('./js/database.js');
+    const {createBackup} = await import('./js/backup.js');
+    const {dateObject,localDate} = await import('./js/utils.js');
+    const entries = Array.from({length:count},(_,i) => ({
+      id:'fixture-'+i,date:localDate(dateObject(2021,1,1+i)),title:'별자리 기록 '+i,
+      content:'밤하늘 기능 확인용 일기',mood:null,categoryId:null,tags:[],
+      createdAt:'2021-01-01T00:00:00.000Z',updatedAt:'2021-01-01T00:00:00.000Z'
+    }));
+    return JSON.stringify(createBackup({entries,categories:DEFAULT_CATEGORIES,tags:[]},{theme:'dark',size:16}));
+  },count);
+}
+async function restoreSky(p,count,mode) {
+  await tab(p,'settings');
+  await restore(p,await generatedBackup(p,count));
+  await p.getByLabel('복원 방식').selectOption(mode);
+  // The status may already contain a message from the preceding restore.
+  await p.locator('#notice').evaluate(element => element.replaceChildren());
+  await dialogAction(p,'복원');
+  await p.getByText('백업을 복원했어요.').waitFor();
+  await tab(p,'calendar');
+  await skyCount(p,count);
+}
+
+test('나의 밤하늘 빈 상태 및 신규·수정·삭제 애니메이션',() => scenario(async (p,context) => {
+  await instrumentSky(context);
+  await p.reload();
+  await skyCount(p,0);
+  await p.getByText('당신의 첫 번째 별을 기다리고 있어요.').waitFor();
+  await drawing(p,0);
+  await btn(p,'일기 쓰기').click();
+  await btn(p,'돌아가기').click();
+  await drawing(p,0);
+  await note(p,'첫 별');
+  await btn(p,'돌아가기').click();
+  await skyCount(p,1);
+  await p.waitForFunction(() => window.skyPaint?.some(([,blur]) => blur > 0));
+  const original = await drawing(p,1,true);
+  await editing(p,'첫 별');
+  await p.locator('#entry-content').fill('별 수정');
+  await btn(p,'돌아가기').click();
+  await skyCount(p,1);
+  assert.deepEqual(await drawing(p,1),original);
+  await editing(p,'별 수정');
+  await btn(p,'일기 삭제').click();
+  await dialogAction(p,'삭제');
+  await skyCount(p,0);
+  await p.waitForFunction(() => window.skyPaint?.some(([,blur,alpha]) => blur === 0 && alpha > 0 && alpha < 0.5));
+  await drawing(p,0);
+}));
+test('10·100·365·550·1,000개 복원 및 병합 시 그려진 별과 실제 데이터 일치',() => scenario(async (p,context) => {
+  await instrumentSky(context);
+  await p.reload();
+  for (const [i,count] of [10,100,365,550,1000].entries()) {
+    await restoreSky(p,count,i%2 ? 'merge' : 'replace');
+    const rendered = await drawing(p,count,true);
+    assert.equal(new Set(rendered.map(([[x,y]]) => x+','+y)).size,count);
+    const geometry = await sky(p).boundingBox();
+    assert.ok(rendered.every(([[x,y]]) => x>0 && x<geometry.width && y>0 && y<geometry.height));
+  }
+  const original = await drawing(p,1000,true);
+  await btn(p,'이전 달').click();
+  await skyCount(p,1000);
+  assert.deepEqual(await drawing(p,1000,true),original);
+  await p.reload();
+  assert.deepEqual(await drawing(p,1000,true),original);
+}));
+test('밤하늘 패널은 화면 크기·라이트 및 시스템 테마·동작 줄이기에 대응',() => scenario(async (p,context) => {
+  await instrumentSky(context);
+  await p.reload();
+  await p.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
+  await note(p,'정지 별');
+  await btn(p,'돌아가기').click();
+  const original = await drawing(p,1,true);
+  const color = await p.locator('.night-sky').evaluate(node => getComputedStyle(node).backgroundImage);
+  for (const theme of ['light','system','dark']) {
+    await tab(p,'settings');
+    await p.locator('#theme').selectOption(theme);
+    await tab(p,'calendar');
+    assert.deepEqual(await drawing(p,1,true),original);
+    assert.equal(await p.locator('.night-sky').evaluate(node => getComputedStyle(node).backgroundImage),color);
+  }
+  for (const width of [320,360,384,412,480,768]) {
+    await p.setViewportSize({width,height:830});
+    const panel = await p.locator('.night-sky').boundingBox();
+    assert.ok(panel.height>=180 && panel.height<=220 && panel.width<=width);
+    assert.ok((await sky(p).boundingBox()).height>80);
+    await p.waitForFunction(() => {
+      const canvas = document.querySelector('.night-sky canvas');
+      return canvas.width === Math.round(canvas.getBoundingClientRect().width*Math.min(devicePixelRatio,3));
+    });
+    await drawing(p,1,true);
+  }
 }));
