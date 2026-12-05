@@ -1,7 +1,6 @@
 import {button,dateFromKey,dateObject,el,formatDate,localDate,monthLength,MOODS,select} from './utils.js';
 import {galaxyArt,galaxyDates,galaxyModel,monthKey,MOOD_COLORS,starState} from './galaxy.js';
 import {moonButton} from './moon.js';
-import {renderOrbitWidgets} from './orbit.js';
 import {entryCard} from './records.js';
 
 const clamp=(value,min,max)=>Math.max(min,Math.min(value,max));
@@ -237,7 +236,6 @@ export function renderGalaxyHome(app) {
     button([scene.canvas,el('span',{class:'galaxy-enter'},'은하 탐색 ↗')],()=>app.openUniverse('galaxy'),
       {class:'galaxy-surface galaxy-preview','aria-label':'은하 탐색'}),
     stats(app,entries),
-    renderOrbitWidgets(app),
     moonButton(app,localDate(now),'오늘의 달',now));
 }
 export function renderGalaxyDetail(app) {

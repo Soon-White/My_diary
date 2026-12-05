@@ -1,10 +1,10 @@
 import {fold} from './utils.js';
 
 export const DB_NAME = 'star-diary';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 export const DEFAULT_CATEGORIES = ['일상','생각','추억','목표','기타'].map((name,index) => ({id:'default-'+index,name}));
 const ORBIT_STORES = ['countdowns','wishes'];
-const STORES = ['entries','categories','tags',...ORBIT_STORES];
+const STORES = ['entries','categories','tags',...ORBIT_STORES,'memoryExclusions'];
 
 function upgrade(db, transaction, previousVersion) {
   if (previousVersion < 1) {
@@ -15,6 +15,7 @@ function upgrade(db, transaction, previousVersion) {
     db.createObjectStore('tags',{keyPath:'key'});
   }
   if(previousVersion<2) for(const name of ORBIT_STORES) db.createObjectStore(name,{keyPath:'id'});
+  if(previousVersion<3) db.createObjectStore('memoryExclusions',{keyPath:'id'});
 }
 export function openDiary(factory = indexedDB) {
   return new Promise((resolve,reject) => {
@@ -66,10 +67,13 @@ export function saveEntry(db, entry, expected, tags) {
   });
 }
 export function deleteEntry(db, entry) {
-  return run(db, ['entries'], 'readwrite', ({entries}) => {
+  return run(db, ['entries','memoryExclusions'], 'readwrite', ({entries,memoryExclusions}) => {
     const request = entries.get(entry.id);
     request.onsuccess = () => {
-      if (request.result && (request.result.updatedAt ?? null) === (entry.updatedAt ?? null)) entries.delete(entry.id);
+      if (request.result && (request.result.updatedAt ?? null) === (entry.updatedAt ?? null)) {
+        entries.delete(entry.id);
+        memoryExclusions.delete(entry.id);
+      }
       else request.transaction.abort();
     };
   });
@@ -145,3 +149,15 @@ export async function changeOrbit(db, transform) {
   } catch(error) { throw failure||error; }
   return result;
 }
+
+export function setMemoryExclusion(db,id,excluded) {
+  return run(db,['entries','memoryExclusions'],'readwrite',({entries,memoryExclusions})=>{
+    if(!excluded) {memoryExclusions.delete(id);return;}
+    const request=entries.getKey(id);
+    request.onsuccess=()=>{
+      if(request.result===undefined)request.transaction.abort();
+      else memoryExclusions.put({id});
+    };
+  });
+}
+export const clearMemoryExclusions=db=>run(db,['memoryExclusions'],'readwrite',({memoryExclusions})=>memoryExclusions.clear());

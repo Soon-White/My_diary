@@ -51,22 +51,26 @@ function orbitMetric(item,compact=false) {
       el('small',{},formatProgress(status.progress))));
 }
 
-export function renderOrbitWidgets(app) {
+export function renderOrbitWidgets(app,kind) {
   const leader=app.data.countdowns.find(item=>item.featured&&!item.completedAt);
   const active=app.data.wishes.filter(item=>item.status==='active').length;
   const achieved=app.data.wishes.filter(item=>item.status==='achieved').length;
-  if(!app.prefs.homeCountdown&&!app.prefs.homeWishes) return null;
-  return el('section',{class:'orbit-widgets','aria-label':'홈 궤도 위젯'},
-    app.prefs.homeCountdown?button([
+  if(kind==='countdown'&&!app.prefs.homeCountdown||kind==='wish'&&!app.prefs.homeWishes)return null;
+  const showsCountdown=kind==='countdown';
+  return el('details',{class:'panel home-orbit-fold',open:app['homeFold'+kind]??true,
+    ontoggle:event=>{app['homeFold'+kind]=event.currentTarget.open;}},
+    el('summary',{},showsCountdown?'시간의 궤도':'소원 요약'),
+    el('div',{class:'orbit-widgets','aria-label':'홈 궤도 위젯'},
+    showsCountdown?button([
       leader?orbitArt(leader.planet,orbitStatus(leader).progress,true):orbitArt('moon',null,true),
       el('span',{class:'orbit-widget-copy'},
         el('small',{},'대표 D-day'),el('strong',{},leader?leader.title:'D-day 등록'),
         leader?el('span',{},orbitStatus(leader).label+' · '+formatProgress(orbitStatus(leader).progress)):null,
         leader?el('small',{},safeDate(orbitStatus(leader).target)):null)
     ],()=>app.openOrbit('countdowns',leader?.id??null),{class:'orbit-widget',id:'home-countdown'}):null,
-    app.prefs.homeWishes?button([shootingStar(),el('span',{class:'orbit-widget-copy'},
+    !showsCountdown?button([shootingStar(),el('span',{class:'orbit-widget-copy'},
       el('strong',{},'별똥별 소원'),el('small',{},'기다리는 소원 '+active+'개 · 이루어진 소원 '+achieved+'개'))],
-    ()=>app.openOrbit('wishes'),{class:'orbit-widget',id:'home-wishes'}):null);
+    ()=>app.openOrbit('wishes'),{class:'orbit-widget',id:'home-wishes'}):null));
 }
 
 async function countdownForm(app,item) {

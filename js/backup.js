@@ -2,21 +2,21 @@ import {DEFAULT_PREFS, VERSION, MOODS, fold, tagsFrom, validDate, prefsValid, so
 
 import {orbitError,wishError} from './orbit-model.js';
 
-const FORMAT = 2;
+const FORMAT = 3;
 const nonempty = value => typeof value === 'string' && value.trim() !== '';
 const validTime = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value));
 const objects = values => Array.isArray(values) && values.every(value => value && typeof value === 'object' && !Array.isArray(value));
 const unique = values => new Set(values).size === values.length;
 const packTag = name => ({name,key:fold(name)});
 export const tagObjects = values => tagsFrom(values).map(packTag);
-export function createBackup(data, settings) {
-  return {formatVersion:FORMAT, appVersion:VERSION, createdAt:new Date().toISOString(), ...data, countdowns:data.countdowns??[], wishes:data.wishes??[], settings};
+export function createBackup(data, settings, memoryHistory=[]) {
+  return {formatVersion:FORMAT, appVersion:VERSION, createdAt:new Date().toISOString(), ...data, countdowns:data.countdowns??[], wishes:data.wishes??[], memoryExclusions:data.memoryExclusions??[], memoryHistory, settings};
 }
 export function parseBackup(raw) {
   let input;
   try { input = JSON.parse(raw.replace(/^\uFEFF/,'')); }
   catch { throw new Error('올바른 JSON 백업 파일을 선택해 주세요.'); }
-  if (![1,FORMAT].includes(input?.formatVersion)) throw new Error('지원하지 않는 백업 형식 버전입니다.');
+  if (![1,2,FORMAT].includes(input?.formatVersion)) throw new Error('지원하지 않는 백업 형식 버전입니다.');
   const {entries,categories,tags,settings} = input;
   if (!nonempty(input.appVersion) || !validTime(input.createdAt) || !prefsValid(settings) ||
       !objects(entries) || !objects(categories) || !objects(tags) ||
@@ -35,9 +35,17 @@ export function parseBackup(raw) {
       !unique(entries.map(e => e.id)) || !unique(entries.map(e => e.date))) {
     throw new Error('백업의 일기 항목에 잘못된 값이나 중복 날짜가 있습니다.');
   }
-  const orbit = input.formatVersion===FORMAT ? parseOrbit(input) : {countdowns:[],wishes:[]};
+  const orbit = input.formatVersion>=2 ? parseOrbit(input) : {countdowns:[],wishes:[]};
+  const exclusions=input.formatVersion===FORMAT?input.memoryExclusions:[];
+  if(!objects(exclusions)||!exclusions.every(item=>nonempty(item.id))||!unique(exclusions.map(item=>item.id)))
+    throw new Error('백업의 추억 추천 제외 목록이 올바르지 않습니다.');
+  const ids=new Set(entries.map(entry=>entry.id));
+  const history=input.formatVersion===FORMAT?(input.memoryHistory??[]):[];
+  if(!objects(history)||!history.every(row=>validDate(row.date)&&nonempty(row.id)&&typeof row.label==='string'&&row.label.length<=100)||
+    !unique(history.map(row=>row.date)))throw new Error('백업의 추억 추천 이력이 올바르지 않습니다.');
   return {
-    ...orbit, formatVersion:input.formatVersion,
+    ...orbit, formatVersion:input.formatVersion,memoryExclusions:exclusions.filter(item=>ids.has(item.id)).map(({id})=>({id})),
+    memoryHistory:history.filter(row=>ids.has(row.id)).slice(0,10).map(({id,date,label})=>({id,date,label})),
     entries:entries.map(({id,date,title,content,mood,categoryId,tags,createdAt,updatedAt}) =>
       ({id,date,title,content,mood,categoryId,tags:tagsFrom(tags),createdAt:createdAt??null,updatedAt:updatedAt??null})),
     categories:categories.map(({id,name}) => ({id,name:name.trim()})),
@@ -61,14 +69,30 @@ export function mergeBackup(current, backup, preferBackup, makeId = () => crypto
   }
   const entries = new Map(current.entries.map(e => [e.date,e]));
   const entryIds = new Set(current.entries.map(e => e.id));
+  const reserved=new Set(backup.entries.map(e=>e.id));
+  const incomingExclusions=new Set((backup.memoryExclusions??[]).map(item=>item.id));
+  const excluded=new Set((current.memoryExclusions??[]).map(item=>item.id));
+  const entryIdMap=new Map();
   for (const entry of backup.entries) {
     const existing = entries.get(entry.date);
-    if (existing && !preferBackup) continue;
-    const id = existing?.id ?? (entryIds.has(entry.id) ? makeId() : entry.id);
+    if(existing&&!preferBackup) continue;
+    let id=existing?.id??entry.id;
+    if(!existing&&entryIds.has(id)) {
+      do {id=makeId();}while(entryIds.has(id)||reserved.has(id));
+    }
+    if(incomingExclusions.has(entry.id))excluded.add(id);
+    entryIdMap.set(entry.id,id);
     entries.set(entry.date,{...entry,id,categoryId:categoryMap.get(entry.categoryId) ?? null});
     entryIds.add(id);
   }
-  return {...mergeOrbit(current,backup,makeId),entries:[...entries.values()],categories:[...categories.values()],tags:tagObjects([...backup.tags,...current.tags].map(t => t.name))};
+  const history=new Map((current.memoryHistory??[]).map(row=>[row.date,row]));
+  for(const row of backup.memoryHistory??[]) {
+    const id=entryIdMap.get(row.id);
+    if(id&&!history.has(row.date))history.set(row.date,{...row,id});
+  }
+  const memoryHistory=[...history.values()].filter(row=>entryIds.has(row.id)&&!excluded.has(row.id))
+    .sort((a,b)=>b.date.localeCompare(a.date)).slice(0,10);
+  return {...mergeOrbit(current,backup,makeId),memoryHistory,memoryExclusions:[...excluded].filter(id=>entryIds.has(id)).map(id=>({id})),entries:[...entries.values()],categories:[...categories.values()],tags:tagObjects([...backup.tags,...current.tags].map(t => t.name))};
 }
 function parseOrbit({countdowns,wishes}) {
   const validBase = value=>nonempty(value.id)&&validTime(value.createdAt)&&validTime(value.updatedAt)&&

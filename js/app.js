@@ -1,4 +1,4 @@
-import {openDiary,readAll} from './database.js';
+import {clearMemoryExclusions,openDiary,readAll,setMemoryExclusion} from './database.js';
 import {renderGalaxyDetail,renderYear} from './universe.js';
 import {MOOD_COLORS} from './galaxy.js';
 import {renderCalendar} from './calendar.js';
@@ -6,6 +6,8 @@ import {makeEditor} from './editor.js';
 import {renderRecords,renderSearch} from './records.js';
 import {renderObservatory} from './observatory.js';
 import {renderOrbit} from './orbit.js';
+import {createMemoryState} from './memory-model.js';
+import {renderMemoryUniverse} from './recap.js';
 import {renderSettings} from './settings.js';
 import {button,byId,DEFAULT_PREFS,el,localDate,prefsValid} from './utils.js';
 
@@ -16,7 +18,7 @@ const dialog = byId('dialog');
 const systemTheme = matchMedia('(prefers-color-scheme:dark)');
 const routeSession = crypto.randomUUID();
 history.scrollRestoration = 'manual';
-const views = {calendar:renderCalendar,records:renderRecords,orbit:renderOrbit,search:renderSearch,observatory:renderObservatory,settings:renderSettings};
+const views = {calendar:renderCalendar,records:renderRecords,orbit:renderOrbit,search:renderSearch,observatory:renderObservatory,recap:renderMemoryUniverse,settings:renderSettings};
 
 function loadPrefs() {
   try {
@@ -29,6 +31,7 @@ const app = {
   main, sceneCleanups:[], starEffects:new Map(), universe:null, universeYear:null, yearScroll:0, tab:'calendar', calendar:{}, query:'', editor:null, data:null, installEvent:null, registration:null,
   filters:{order:'desc',year:'',month:'',mood:'',category:'',tag:''},
   prefs:loadPrefs(),
+  memory:createMemoryState(), recapRoute:null, memoryId:null,
   orbitRoute:{menu:'countdowns',id:null}, orbitOrder:'date', wishQuery:'',
   setCalendar(date) {
     const [year,month] = date.split('-').map(Number);
@@ -64,6 +67,16 @@ const app = {
   removeEntry(entry) {
     this.starEffects.set(entry.date,{color:MOOD_COLORS[entry.mood]||MOOD_COLORS.none});
     this.data.entries = this.data.entries.filter(item => item.id !== entry.id);
+    this.data.memoryExclusions=this.data.memoryExclusions.filter(item=>item.id!==entry.id);
+  },
+  async setMemoryExcluded(id,excluded) {
+    await setMemoryExclusion(this.db,id,excluded);
+    this.data.memoryExclusions=this.data.memoryExclusions.filter(item=>item.id!==id);
+    if(excluded)this.data.memoryExclusions.push({id});
+  },
+  async clearMemoryExcluded() {
+    await clearMemoryExclusions(this.db);
+    this.data.memoryExclusions=[];
   },
   notify(message,className) {
     notice.replaceChildren(el('p',{class:className},message));
@@ -81,6 +94,8 @@ const app = {
       this.tab==='calendar' && this.universe==='galaxy' ? renderGalaxyDetail : views[this.tab];
     main.dataset.motion = this.prefs.galaxyMotion ? 'on' : 'off';
     main.replaceChildren(this.editor?.node || view(this));
+    byId('settings-back').hidden=this.tab!=='settings';
+    byId('open-settings').hidden=this.tab==='settings';
     byId('today').hidden = this.tab !== 'calendar' || !!this.editor || !!this.universe;
     for (const tab of document.querySelectorAll('[data-tab]')) {
       if (tab.dataset.tab === (this.tab==='search'?'records':this.tab)) tab.setAttribute('aria-current','page');
@@ -89,8 +104,26 @@ const app = {
   },
   updateRoute(push=false) {
     const state={diary:routeSession,tab:this.tab,universe:this.universe,year:this.universeYear,
-      date:this.calendar.selected,orbit:this.orbitRoute,scope:this.searchScope??null,editorDate:this.editor?.date()??null};
+      date:this.calendar.selected,orbit:this.orbitRoute,scope:this.searchScope??null,recap:this.recapRoute,memoryId:this.memoryId,editorDate:this.editor?.date()??null};
     history[push?'pushState':'replaceState'](state,'');
+  },
+  openMemory(id) {
+    this.tab='recap';
+    this.universe=null;
+    this.recapRoute=null;
+    this.memoryId=id;
+    this.updateRoute(true);
+    this.render();
+    this.focusMain();
+  },
+  openRecap(year,month) {
+    this.tab='recap';
+    this.universe=null;
+    this.memoryId=null;
+    this.recapRoute={year,month,slide:0};
+    this.updateRoute(true);
+    this.render();
+    this.focusMain();
   },
   openAnalyticsResults(scope) {
     this.tab='search';
@@ -119,6 +152,7 @@ const app = {
   },
   openUniverse(view,date) {
     this.updateRoute();
+    this.tab='calendar';
     if(view==='year') {
       this.universeYear=this.calendar.year;
       this.yearScroll=0;
@@ -179,6 +213,8 @@ const app = {
       this.setCalendar(this.returnDate||localDate());
     } else {
       this.tab=state.tab;
+      this.recapRoute=state.recap??null;
+      this.memoryId=state.memoryId??null;
       this.searchScope=state.scope;
       this.orbitRoute=state.orbit??{menu:'countdowns',id:null};
       this.universe=state.universe;
@@ -196,10 +232,12 @@ const app = {
     const editor = this.editor;
     if (editor && !await editor.close()) return;
     if (editor) this.setCalendar(editor.date());
-    const push=!editor&&(this.tab!==tab||!!this.universe||tab==='orbit'&&!!this.orbitRoute.id);
+    const push=!editor&&(this.tab!==tab||!!this.universe||tab==='orbit'&&!!this.orbitRoute.id||tab==='recap'&&!!(this.recapRoute||this.memoryId));
     this.editor = null;
     this.universe=null;
     this.tab = tab;
+    this.recapRoute=null;
+    this.memoryId=null;
     this.searchScope=null;
     if(tab==='orbit') this.orbitRoute={menu:this.orbitRoute.menu,id:null};
     this.updateRoute(push);
@@ -314,7 +352,7 @@ function checkLocalDay() {
     displayedDay=today;
     displayedOffset=now.getTimezoneOffset();
     const scroll=window.scrollY;
-    if(app.tab==='calendar'||app.tab==='orbit'||app.tab==='observatory') {
+    if(app.tab==='calendar'||app.tab==='orbit'||app.tab==='observatory'||app.tab==='recap') {
       app.render();
       window.scrollTo(0,scroll);
     }
@@ -352,6 +390,8 @@ byId('today').addEventListener('click',() => {
   app.updateRoute();
   app.render();
 });
+byId('open-settings').addEventListener('click',()=>app.navigate('settings'));
+byId('settings-back').addEventListener('click',()=>app.back());
 for (const tab of document.querySelectorAll('[data-tab]')) {
   tab.addEventListener('click',() => app.navigate(tab.dataset.tab));
 }

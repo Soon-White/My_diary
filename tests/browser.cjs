@@ -46,7 +46,10 @@ async function scenario(run,options = {}) {
   } finally { await context.close(); }
 }
 async function tab(p,name) {
-  if(name==='search') {
+  if(name==='settings') {
+    const access=p.locator('#open-settings');
+    if(await access.isVisible())await access.click();
+  } else if(name==='search') {
     await p.locator('[data-tab=records]').click();
     await p.getByRole('button',{name:'검색',exact:true}).click();
   } else await p.locator('[data-tab='+name+']').click();
@@ -285,7 +288,7 @@ test('JSON 다운로드와 교체 복원, 환경설정 복구',() => scenario(as
   await p.locator('#font-size').selectOption('18');
   const backup = await downloadFile(p,'전체 JSON 백업');
   assert.match(backup.name,/^star-diary-backup-\d{4}-\d{2}-\d{2}\.json$/);
-  assert.equal(JSON.parse(backup.content).formatVersion,2);
+  assert.equal(JSON.parse(backup.content).formatVersion,3);
   await p.locator('#font-size').selectOption('14');
   await restore(p,backup.content);
   await p.getByLabel('복원 방식').selectOption('replace');
@@ -1083,7 +1086,7 @@ test('새 데이터 JSON 백업·교체·병합의 충돌 재매핑과 구형 �
   await newWish(p,'원본 소원',{link:'원본 궤도'});
   await tab(p,'settings');
   const file=JSON.parse((await downloadFile(p,'전체 JSON 백업')).content);
-  assert.equal(file.formatVersion,2);
+  assert.equal(file.formatVersion,3);
   assert.ok(file.countdowns[0].featured);
   assert.equal(file.wishes[0].countdownId,file.countdowns[0].id);
   const conflict=structuredClone(file);
@@ -1174,7 +1177,7 @@ test('오프라인 작성·재실행, 뒤로 가기, 설치 앱 업데이트와 
   await orbitCard(p,'오프라인 소원').waitFor();
   await context.setOffline(false);
   try {
-    workerVersion='0.4.1-test';
+    workerVersion='0.5.1-test';
     await p.evaluate(async()=>(await navigator.serviceWorker.ready).update());
     await btn(p,'저장 후 업데이트').waitFor();
     await Promise.all([p.waitForEvent('load'),btn(p,'저장 후 업데이트').click()]);
@@ -1469,4 +1472,343 @@ test('긴 Unicode 본문 5,000개에서 분할 집계와 재사용',()=>scenario
   console.log('5,000개 Chromium 집계: 최초 '+cold+'ms, 캐시 재사용 '+Math.round(performance.now()-warmStart)+'ms');
   await reveal(p,'groups');
   await section(p,'groups').getByText('#관측 · 5,000개 · 100%',{exact:true}).waitFor();
+}));
+
+const memories=p=>tab(p,'recap');
+const pageOfRecap=(p,slug)=>p.locator('.recap-frame.slide-'+slug);
+const jumpRecap=(p,index)=>p.locator('#recap-jump').selectOption(String(index));
+const monthRecap=(p,month)=>btn(p,month+'월 회고 보기').click();
+const annualRecap=(p,year)=>p.getByRole('button',{name:new RegExp('^'+year+'년 연간 회고')}).click();
+async function recapFixture(p,entries=recapEntries,extra={}) {
+  const stamp='2026-12-05T03:00:00Z';
+  const milestones={
+    countdowns:[{id:'winter',title:'개인 일정 이름',memo:'상세 메모',startDate:'2026-11-01',targetDate:'2026-12-01',
+      mode:'countdown',repeat:'none',planet:'moon',featured:false,order:1,createdAt:stamp,updatedAt:stamp,
+      completedAt:stamp,completedDate:'2026-12-02'}],
+    wishes:[{id:'wish',title:'개인 소원 이름',content:'개인 소원 내용',date:'2026-10-01',targetDate:null,countdownId:'winter',
+      status:'achieved',achievedDate:'2026-12-03',reflection:'가상의 소감',createdAt:stamp,updatedAt:stamp}]
+  };
+  await observationFixture(p,entries,{...milestones,...extra});
+}
+const recapEntries=[
+  ['2024-12-05','오래된 추억',{title:'2년 전 별'}],
+  ['2025-12-05','한 해 전부터 남겨둔 기록',{title:'1년 전 별'}],
+  ['2025-12-14','비교 기준보다 늦은 날',{title:'작년 후반'}],
+  ['2026-06-05','지난 여름 기록',{title:'여섯 달의 별'}],
+  ['2026-12-01','비공개 일기 본문 샘플',{title:'비공개 일기 제목',categoryId:'default-0',tags:['비공개태그']}],
+  ['2026-12-02','별빛',{title:'두 번째 이야기',categoryId:'default-0'}],
+  ['2026-12-05','한 글 👩‍👩‍👧‍👦',{title:'오늘의 별'}],
+  ['2026-12-15','아직 오지 않은 기록',{title:'미래의 별'}]
+];
+
+test('추억의 추천 우선순위, 가까운 날짜, 윤년·월말과 후보 없음',()=>scenario(async p=>{
+  const actual=await p.evaluate(async()=>{
+    const {eligibleMemories,recommendMemory,shiftedMonth}=await import('./js/memory-model.js');
+    const choose=dates=>{
+      const today='2026-12-05';
+      const source={entries:dates.map(date=>({date,id:date})),memoryExclusions:[]};
+      return recommendMemory(eligibleMemories(source,today),today)?.entry.date??null;
+    };
+    return {
+      dates:[
+        choose(['2025-12-05','2024-12-05','2026-06-05']),choose(['2024-12-05','2026-06-05']),
+        choose(['2026-06-05','2026-09-05','2026-11-05']),choose(['2026-09-05','2026-11-05']),
+        choose(['2026-11-05']),choose(['2025-12-07','2025-12-08','2026-11-30']),
+        choose(['2023-12-07','2023-01-02']),choose(['2026-11-22']),choose(['2026-12-04','2026-12-05','2026-12-06'])
+      ],
+      leap:shiftedMonth('2028-02-29',-12),month:shiftedMonth('2026-03-31',-1)
+    };
+  });
+  assert.deepEqual(actual.dates,['2025-12-05','2024-12-05','2026-06-05','2026-09-05','2026-11-05',
+    '2025-12-07','2023-12-07','2026-11-22',null]);
+  assert.equal(actual.leap,'2027-02-28');
+  assert.equal(actual.month,'2026-02-28');
+  await p.locator('#home-memory').getByText('시간이 흐르면 오늘의 기록도 추억의 별이 될 거예요.').waitFor();
+}));
+test('같은 날 추억 유지, 직접 다른 추억, 무작위 순환, 제목·본문·기분 표시 설정',()=>scenario(async p=>{
+  await recapFixture(p);
+  await p.locator('#home-memory').getByText('1년 전 별',{exact:true}).waitFor();
+  await p.reload();
+  await p.locator('#home-memory').getByText('1년 전 별',{exact:true}).waitFor();
+  await p.locator('#home-memory').getByRole('button',{name:'다른 추억 보기'}).click();
+  const changed=await p.locator('#home-memory .memory-card strong').textContent();
+  assert.notEqual(changed,'1년 전 별');
+  await p.reload();
+  await p.locator('#home-memory .memory-card').getByText(changed,{exact:true}).waitFor();
+  await memories(p);
+  await p.locator('#memory-mode').selectOption('random');
+  const observed=new Set();
+  for(let i=0;i<6;i++){
+    observed.add(await p.locator('#memory-explorer .memory-card strong').textContent());
+    if(i!==5)await btn(p,'다른 추억 만나기').click();
+  }
+  assert.equal(observed.size,6);
+  await p.locator('#memory-mode').selectOption('same');
+  await p.locator('#memory-explorer').getByText('1년 전 별',{exact:true}).waitFor();
+  await p.locator('#memory-mode').selectOption('year');
+  await p.locator('#memory-year').fill('2024');
+  await p.locator('#memory-year').press('Tab');
+  await p.locator('#memory-explorer').getByText('2년 전 별',{exact:true}).waitFor();
+  await p.locator('#memory-mode').selectOption('month');
+  await p.locator('#memory-month').selectOption('06');
+  await p.locator('#memory-explorer').getByText('여섯 달의 별',{exact:true}).waitFor();
+  await tab(p,'settings');
+  for(const id of ['memoryTitle','memoryExcerpt','memoryMood'])await p.locator('#'+id).selectOption('off');
+  await tab(p,'calendar');
+  assert.equal(await p.locator('#home-memory .memory-card strong').count(),0);
+  assert.equal(await p.locator('#home-memory .memory-excerpt').count(),0);
+  assert.equal(await p.locator('#home-memory .memory-star path').getAttribute('fill'),'#e6d5a8');
+}));
+test('추천 제외·개별 복원·전체 해제와 실제 일기 삭제 즉시 반영',()=>scenario(async p=>{
+  await recapFixture(p);
+  const initial=(await orbitData(p)).entries.find(entry=>entry.date==='2025-12-05');
+  await p.locator('#home-memory .memory-card').click();
+  await p.getByRole('button',{name:/달 위상/}).waitFor();
+  await btn(p,'추억 추천에서 제외').click();
+  await btn(p,'추억 추천에 다시 포함').waitFor();
+  assert.ok((await orbitData(p)).memoryExclusions.some(item=>item.id===initial.id));
+  await btn(p,'일기 열기').click();
+  assert.equal(await p.locator('#entry-date').inputValue(),initial.date);
+  assert.equal((await orbitData(p)).entries.find(entry=>entry.id===initial.id).updatedAt,initial.updatedAt);
+  await btn(p,'추억 추천에 다시 포함').click();
+  await btn(p,'추억 추천에서 제외').click();
+  await btn(p,'추억 추천에 다시 포함').waitFor();
+  await tab(p,'settings');
+  await p.locator('.memory-exclusions summary').click();
+  await btn(p,'2025-12-05 다시 포함').click();
+  await p.locator('.memory-exclusions').getByText('제외한 일기가 없어요.').waitFor();
+  await tab(p,'calendar');
+  await p.locator('#home-memory .memory-card').click();
+  await btn(p,'일기 열기').click();
+  const deleting=await p.locator('#entry-date').inputValue();
+  await btn(p,'추억 추천에서 제외').click();
+  await btn(p,'추억 추천에 다시 포함').waitFor();
+  await btn(p,'일기 삭제').click();
+  await dialogAction(p,'삭제');
+  await tab(p,'calendar');
+  assert.ok(!(await p.locator('#home-memory .memory-copy small').nth(1).textContent()).includes(deleting));
+  const after=await orbitData(p);
+  assert.ok(!after.entries.some(entry=>entry.date===deleting));
+  assert.ok(!after.memoryExclusions.some(item=>item.id===deleting));
+  await p.locator('#home-memory .memory-card').click();
+  await btn(p,'추억 추천에서 제외').click();
+  await btn(p,'추억 추천에 다시 포함').waitFor();
+  await tab(p,'settings');
+  await p.locator('.memory-exclusions summary').click();
+  await btn(p,'전체 해제').click();
+  await dialogAction(p,'전체 해제');
+  await p.locator('.memory-exclusions').getByText('제외한 일기가 없어요.').waitFor();
+}));
+test('월간 회고의 미래 제외·관측 집계 일치, 대표 제외와 달성일 집계',()=>scenario(async p=>{
+  await recapFixture(p,recapEntries,{memoryExclusions:[{id:'2026-12-01'}]});
+  await observe(p);
+  await p.locator('#observation-period').selectOption('month');
+  const recorded=await core(p,'기록한 날짜').textContent();
+  const rate=await core(p,'기록률').textContent();
+  await memories(p);
+  await monthRecap(p,12);
+  await pageOfRecap(p,'cover').getByText('진행 중인 기간의 중간 회고').waitFor();
+  await jumpRecap(p,1);
+  assert.equal(recorded,'3일');
+  await pageOfRecap(p,'stars').getByText('3',{exact:true}).waitFor();
+  await pageOfRecap(p,'stars').getByText(rate,{exact:true}).waitFor();
+  await jumpRecap(p,2);
+  await pageOfRecap(p,'words').getByText('14자',{exact:true}).waitFor();
+  await jumpRecap(p,5);
+  assert.equal(await pageOfRecap(p,'representatives').locator('.recap-entry').count(),2);
+  assert.equal(await pageOfRecap(p,'representatives').getByText('비공개 일기 제목',{exact:true}).count(),0);
+  await jumpRecap(p,6);
+  await pageOfRecap(p,'wishes').getByText('개인 소원 이름',{exact:true}).waitFor();
+  await pageOfRecap(p,'wishes').getByText('2026-12-03',{exact:true}).waitFor();
+  await btn(p,'회고 종료').click();
+  await p.locator('.memory-universe').waitFor();
+  await monthRecap(p,1);
+  await pageOfRecap(p,'cover').getByText('이 기간에 남긴 일기가 없어요.').waitFor();
+  assert.equal(await p.locator('#recap-jump option').count(),7);
+}));
+test('연간 12은하·이전 해 비교·월간 이동·뒤로 가기·은하 상세 연결',()=>scenario(async p=>{
+  await recapFixture(p);
+  const before=await orbitData(p);
+  await memories(p);
+  await annualRecap(p,2026);
+  await pageOfRecap(p,'cover').locator('.recap-atlas').waitFor();
+  assert.equal(await pageOfRecap(p,'cover').locator('.recap-mini-galaxy').count(),12);
+  await jumpRecap(p,8);
+  await pageOfRecap(p,'compare').getByText('비교 기간 · 2025-01-01 ~ 2025-12-05').waitFor();
+  await pageOfRecap(p,'compare').getByText('+3개',{exact:true}).waitFor();
+  await jumpRecap(p,3);
+  await pageOfRecap(p,'volume').getByRole('button',{name:/12월/}).click();
+  await pageOfRecap(p,'cover').waitFor();
+  assert.match(await p.locator('#recap-show h1').textContent(),/12월/);
+  await p.goBack();
+  await pageOfRecap(p,'volume').waitFor();
+  assert.equal(await p.locator('#recap-page').textContent(),'4 / 10 페이지');
+  await pageOfRecap(p,'volume').getByRole('button',{name:/12월/}).click();
+  await jumpRecap(p,7);
+  await btn(p,'이달의 은하 탐색').click();
+  await p.locator('.galaxy-detail').waitFor();
+  await p.goBack();
+  await pageOfRecap(p,'ending').waitFor();
+  await btn(p,'처음부터 다시 보기').click();
+  await pageOfRecap(p,'cover').waitFor();
+  assert.deepEqual(await orbitData(p),before);
+}));
+test('대표 일기가 한 편이면 선정을 중복 제거하고 미래 월 생성을 막음',()=>scenario(async p=>{
+  await recapFixture(p,[['2026-11-02','한 편',{title:'단 하나의 이야기'}]]);
+  await memories(p);
+  await monthRecap(p,11);
+  await jumpRecap(p,5);
+  const reps=pageOfRecap(p,'representatives');
+  assert.equal(await reps.locator('.recap-entry').count(),1);
+  await reps.getByText('첫 번째 일기 · 가장 긴 일기 · 마지막 일기').waitFor();
+  await btn(p,'회고 종료').click();
+  await p.locator('#recap-year').fill('2027');
+  await p.locator('#recap-year').press('Tab');
+  assert.equal(await p.locator('.recap-choice button:disabled').count(),12);
+}));
+test('슬라이드 스와이프·세로 이동 분리, 페이지 유지, 화면폭과 애니메이션 설정',()=>scenario(async p=>{
+  await recapFixture(p);
+  await tab(p,'settings');
+  await p.locator('#recapMotion').selectOption('off');
+  await p.locator('#theme').selectOption('light');
+  await memories(p);
+  await monthRecap(p,12);
+  await p.locator('#recap-show').getAttribute('data-motion').then(value=>assert.equal(value,'off'));
+  const stage=p.locator('#recap-slide');
+  const point=await stage.boundingBox();
+  const x=point.x+point.width*.8,y=point.y+80;
+  await p.mouse.move(x,y);
+  await p.mouse.down();
+  await p.mouse.move(x-115,y+4,{steps:6});
+  await p.mouse.up();
+  await pageOfRecap(p,'stars').waitFor();
+  await p.mouse.move(x,y);
+  await p.mouse.down();
+  await p.mouse.move(x-4,y+105,{steps:6});
+  await p.mouse.up();
+  assert.equal(await p.locator('#recap-page').textContent(),'2 / 8 페이지');
+  await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await pageOfRecap(p,'stars').waitFor();
+  for(const [width,height] of [[320,690],[360,750],[412,850],[480,880],[768,1024],[850,412]]) {
+    await p.setViewportSize({width,height});
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),String(width));
+  }
+  await p.goBack();
+  await p.locator('.memory-universe').waitFor();
+}));
+test('오프라인 PNG 기본 개인정보 제외·명시 선택·세로와 정사각형 이미지 저장',()=>scenario(async(p,context)=>{
+  await context.addInitScript(()=>{
+    const drawing=CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+      if(this.canvas.matches('.recap-png-preview'))(window.pngDrawn??=[]).push(text);
+      return drawing.call(this,text,...args);
+    };
+    Object.defineProperty(navigator,'share',{value:undefined,configurable:true});
+  });
+  await recapFixture(p);
+  await ready(p);
+  await context.setOffline(true);
+  await memories(p);
+  await monthRecap(p,12);
+  await jumpRecap(p,5);
+  await btn(p,'이미지 저장').click();
+  await p.locator('.recap-png-preview').waitFor();
+  const drawn=()=>p.evaluate(()=>window.pngDrawn.join(' '));
+  const privateText=/비공개|개인 소원|개인 일정|2026-12-01/;
+  const untitled=await p.evaluate(async()=>{
+    const {exportText}=await import('./js/recap-export.js');
+    const recap={year:2026,month:12,stats:{count:1,words:4,rate:20},representatives:[{entry:{title:'',content:'숨겨진 본문'}}]};
+    return exportText(recap,{id:'representatives',title:'대표 일기'},new Set(['title']),{},'slide').notes;
+  });
+  assert.deepEqual(untitled,[]);
+  assert.doesNotMatch(await drawn(),privateText);
+  assert.equal(await p.locator('[data-export-private]:checked').count(),0);
+  assert.equal(await btn(p,'PNG 공유').count(),0);
+  const first=await Promise.all([p.waitForEvent('download'),dialogAction(p,'PNG 저장')]).then(([file])=>file);
+  const portrait=await fs.readFile(await first.path());
+  assert.equal(portrait.subarray(1,4).toString(),'PNG');
+  assert.deepEqual([portrait.readUInt32BE(16),portrait.readUInt32BE(20)],[1080,1920]);
+  await btn(p,'이미지 저장').click();
+  await p.locator('#recap-export-format').selectOption('slide');
+  await p.locator('#recap-image-shape').selectOption('square');
+  await p.locator('.recap-privacy summary').click();
+  await p.locator('[data-export-private=title]').check();
+  assert.match(await drawn(),/비공개 일기 제목/);
+  assert.doesNotMatch(await drawn(),/비공개 일기 본문 샘플|개인 일정 이름|비공개태그/);
+  const second=await Promise.all([p.waitForEvent('download'),dialogAction(p,'PNG 저장')]).then(([file])=>file);
+  const square=await fs.readFile(await second.path());
+  assert.deepEqual([square.readUInt32BE(16),square.readUInt32BE(20)],[1080,1080]);
+  assert.match(second.suggestedFilename(),/slide\.png$/);
+}));
+test('회고 PNG에서도 제외한 대표 기록 차단 및 연간 요약 생성',()=>scenario(async(p,context)=>{
+  await context.addInitScript(()=>{
+    const drawing=CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+      if(this.canvas.matches('.recap-png-preview'))(window.pngDrawn??=[]).push(text);
+      return drawing.call(this,text,...args);
+    };
+  });
+  await recapFixture(p,recapEntries,{memoryExclusions:[{id:'2026-12-01'}]});
+  await memories(p);
+  await annualRecap(p,2026);
+  await btn(p,'이미지 저장').click();
+  await p.locator('.recap-privacy summary').click();
+  for(const key of ['title','body','category','tags','wish','countdown','dates'])await p.locator('[data-export-private='+key+']').check();
+  const drawn=await p.evaluate(()=>window.pngDrawn.join(' '));
+  assert.doesNotMatch(drawn,/비공개 일기 제목|비공개 일기 본문 샘플|비공개태그/);
+  assert.match(drawn,/개인 소원 이름/);
+  const file=await Promise.all([p.waitForEvent('download'),dialogAction(p,'PNG 저장')]).then(([value])=>value);
+  assert.equal(file.suggestedFilename(),'star-diary-2026-poster.png');
+}));
+test('형식 3 제외 목록의 병합 ID 재매핑과 형식 2 복원',()=>scenario(async p=>{
+  await recapFixture(p,recapEntries,{memoryExclusions:[{id:'2026-12-01'}]});
+  await tab(p,'settings');
+  const backup=JSON.parse((await downloadFile(p,'전체 JSON 백업')).content);
+  assert.equal(backup.formatVersion,3);
+  assert.deepEqual(backup.memoryExclusions,[{id:'2026-12-01'}]);
+  assert.equal(backup.memoryHistory[0]?.id,'2025-12-05');
+  const incoming=structuredClone(backup);
+  incoming.entries=[{...backup.entries.find(entry=>entry.id==='2026-12-01'),date:'2026-11-13',title:'ID 충돌 일기'}];
+  await restore(p,JSON.stringify(incoming));
+  await dialogAction(p,'복원');
+  await p.getByText('백업을 복원했어요.').waitFor();
+  let result=await orbitData(p);
+  const remapped=result.entries.find(entry=>entry.date==='2026-11-13');
+  assert.notEqual(remapped.id,'2026-12-01');
+  assert.ok(result.memoryExclusions.some(item=>item.id===remapped.id));
+  const legacy={...backup,formatVersion:2,appVersion:'0.4.0'};
+  delete legacy.memoryExclusions;
+  await restore(p,JSON.stringify(legacy));
+  await p.getByLabel('복원 방식').selectOption('replace');
+  await p.locator('#notice').evaluate(node=>node.replaceChildren());
+  await dialogAction(p,'복원');
+  await p.getByText('백업을 복원했어요.').waitFor();
+  result=await orbitData(p);
+  assert.equal(result.entries.length,recapEntries.length);
+  assert.equal(result.memoryExclusions.length,0);
+  assert.equal(result.wishes[0].countdownId,'winter');
+}));
+test('누적 일기 5,000개에서도 현재 회고와 로컬 이미지 미리보기',()=>scenario(async p=>{
+  await p.clock.setFixedTime(new Date('2026-12-05T04:00:00Z'));
+  await p.evaluate(async()=>{
+    const {openDiary,readAll,replaceData}=await import('./js/database.js');
+    const {shiftDate}=await import('./js/analytics.js');
+    const db=await openDiary(), data=await readAll(db);
+    data.entries=Array.from({length:5000},(_,i)=>{
+      const date=shiftDate('2013-03-29',i);
+      return {id:date,date,title:'가상 성능 일기',content:('별자리와 바람 '.repeat(80))+'👩🏽‍🚀',
+        mood:null,categoryId:null,tags:[],createdAt:null,updatedAt:null};
+    });
+    await replaceData(db,data);db.close();
+  });
+  await p.reload();
+  await memories(p);
+  const start=performance.now();
+  await annualRecap(p,2026);
+  await jumpRecap(p,1);
+  await pageOfRecap(p,'stars').getByText('339',{exact:true}).waitFor();
+  const duration=Math.round(performance.now()-start);
+  await btn(p,'이미지 저장').click();
+  await p.locator('.recap-png-preview').waitFor();
+  console.log('누적 5,000개 중 현재 연도 회고 진입·통계 표시 '+duration+'ms');
 }));

@@ -1,6 +1,8 @@
 import {button,dateObject,el,formatDate,localDate,monthLength,pad} from './utils.js';
 import {renderGalaxyHome} from './universe.js';
 import {moonButton} from './moon.js';
+import {memoryWidget} from './memories.js';
+import {renderOrbitWidgets} from './orbit.js';
 import {entryCard} from './records.js';
 
 export function renderCalendar(app) {
@@ -13,10 +15,11 @@ export function renderCalendar(app) {
   const detail = el('section',{class:'panel stack','aria-label':'선택한 날짜의 일기'});
   const renderDetail = date => {
     const entry = entries.get(date);
+    const action=detail.parentNode?.querySelector('#home-write');
+    if(action)action.textContent=entry?'일기 편집':'일기 쓰기';
     detail.replaceChildren(el('h2',{},formatDate(date)), moonButton(app,date), entry
       ? entryCard(app,entry)
-      : el('p',{class:'muted'},'아직 이 날의 별은 기록되지 않았어요.'),
-    button(entry ? '일기 편집' : '일기 쓰기',() => app.openEditor(date),{class:'primary'}));
+      : el('p',{class:'muted'},'아직 이 날의 별은 기록되지 않았어요.'));
   };
   for (let day = 1; day <= monthLength(year,month); day++) {
     const key = prefix+'-'+pad(day);
@@ -45,6 +48,7 @@ export function renderCalendar(app) {
   }
   return el('div',{class:'stack'},
     renderGalaxyHome(app),
+    renderOrbitWidgets(app,'countdown'),memoryWidget(app),
     el('section',{class:'panel calendar','aria-label':'월간 달력'},
       el('div',{class:'row between month'},
         button('‹',() => move(-1),{id:'prev-month','aria-label':'이전 달',disabled:year===1 && month===1}),
@@ -53,5 +57,6 @@ export function renderCalendar(app) {
       el('div',{class:'week'},[...'일월화수목금토'].map(day => el('span',{},day))),
       el('div',{class:'days'},days),
       el('p',{class:'month-count muted'},'이 달에 '+entries.size+'개의 별을 기록했어요.')),
-    detail);
+    detail,renderOrbitWidgets(app,'wish'),
+    button(entries.has(selected)?'일기 편집':'일기 쓰기',()=>app.openEditor(app.calendar.selected),{class:'primary',id:'home-write'}));
 }

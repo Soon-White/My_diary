@@ -16,7 +16,11 @@
 <a class="skip" href="#main">본문으로 이동</a>
 <header class="mast">
   <div class="brand"><span class="brand-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24"><path d="M20.5 15.1A8.7 8.7 0 0 1 9 3.5 8.7 8.7 0 1 0 20.5 15.1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></span><div><span class="wordmark">별의 기록</span><span class="english">STAR DIARY</span></div></div>
-  <button id="today" type="button">오늘</button>
+  <div class="row header-actions">
+    <button id="today" type="button">오늘</button>
+    <button id="open-settings" type="button" aria-label="설정"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3-.6 2.6-2.1 1.2-2.6-.7-1.5 2.6 1.9 1.9v2.7l-1.9 1.9 1.5 2.6 2.6-.7 2.1 1.2.6 2.6h3l.6-2.6 2.1-1.2 2.6.7 1.5-2.6-1.9-1.9v-2.7l1.9-1.9-1.5-2.6-2.6.7-2.1-1.2L12 3Z"/><circle cx="10.5" cy="12" r="3"/></svg></button>
+    <button id="settings-back" type="button" hidden>돌아가기</button>
+  </div>
 </header>
 <div id="notice" role="status" hidden></div>
 <main id="main" tabindex="-1"><p>별의 기록을 여는 중…</p></main>
@@ -25,7 +29,7 @@
   <button data-tab="records"><span aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h4"/></svg></span>기록</button>
   <button data-tab="orbit"><span aria-hidden="true"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="5" transform="rotate(-32 12 12)"/><circle cx="12" cy="12" r="2.5"/><circle cx="19" cy="8" r="1.8"/></svg></span>궤도</button>
   <button data-tab="observatory"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m3.5 10.5 5.2 2.1L20.3 6l-2-4L6.5 8.4zM11 13l-3 8m5-8 4 8m-5-8v7M4 11l-1.2 2.4 2.4 1.2 1.4-2.6M17 3l2.1 4.1"/></svg></span>관측</button>
-  <button data-tab="settings"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="17" r="2"/></svg></span>설정</button>
+  <button data-tab="recap"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 3Q11.6 8.4 17 10Q11.6 11.6 10 17Q8.4 11.6 3 10Q8.4 8.4 10 3Zm9 11v7m-3.5-3.5h7M18 4v5m-2.5-2.5h5"/></svg></span>회고</button>
 </nav>
 <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
 </body>

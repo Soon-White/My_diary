@@ -43,7 +43,19 @@ export function makeEditor(app,date) {
       el('p',{class:'diary-text'},saved.content)
     ],'닫기');
   });
-  const updateActions = () => { deleteButton.hidden = exportButton.hidden = reader.hidden = !saved; };
+  const memoryAction=button('',async()=>{
+    if(!saved)return;
+    const excluded=!app.data.memoryExclusions.some(item=>item.id===saved.id);
+    memoryAction.disabled=true;
+    try {await app.setMemoryExcluded(saved.id,excluded);updateActions();}
+    catch(error){app.notify(error.message||'추억 설정을 저장하지 못했어요.');}
+    finally {memoryAction.disabled=false;}
+  });
+  const updateActions = () => {
+    deleteButton.hidden = exportButton.hidden = reader.hidden = memoryAction.hidden = !saved;
+    memoryAction.textContent=app.data.memoryExclusions.some(item=>item.id===saved?.id)
+      ?'추억 추천에 다시 포함':'추억 추천에서 제외';
+  };
   updateActions();
   const updateCount = () => { count.textContent = [...draft.content].length+'자'; };
   updateCount();
@@ -177,7 +189,7 @@ export function makeEditor(app,date) {
       el('div',{class:'stack'},el('h3',{},'기분'),moods),
       el('div',{class:'stack'},field('태그',tagInput),suggestions,
         el('div',{class:'row'},button('태그 추가',addTags),tags)),
-      el('div',{class:'actions'},deleteButton,exportButton,reader,button('저장',() => flush(),{class:'primary'}))));
+      el('div',{class:'actions'},deleteButton,exportButton,reader,memoryAction,button('저장',() => flush(),{class:'primary'}))));
   return {node,flush,close,date:() => validDate(draft.date) ? draft.date : (saved?.date || date),
     hasChanges:() => revision !== committed || Boolean(tagInput.value.trim())};
 }

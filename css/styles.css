@@ -230,3 +230,88 @@ body:has(main[data-motion=off]) .wish-saved {animation:none}
 .growth-dot.selected {fill:var(--gold);stroke:var(--ink);stroke-width:1.5}
 main[data-motion=on] .observatory-results {animation:universe-appear 280ms ease-out both}
 @media(max-width:380px) {.observatory-content{padding:9px}.heat-month-grid .heat-cell{min-height:42px}}
+
+.header-actions {flex-wrap:nowrap}
+#open-settings {padding:8px}
+#open-settings svg {display:block;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
+.home-orbit-fold>summary,.memory-widget>summary,.memory-exclusions>summary,.recap-privacy>summary {
+  min-height:44px;align-content:center;cursor:pointer;color:var(--gold);font-weight:650
+}
+.home-orbit-fold,.memory-widget {padding-block:5px 8px}
+.home-orbit-fold .orbit-widgets {margin-top:3px}
+.memory-widget .stack {margin-top:4px}
+.memory-card {
+  display:grid;grid-template-columns:42px minmax(0,1fr);gap:10px;align-items:center;width:100%;
+  padding:11px;text-align:left;background:radial-gradient(ellipse at 3% 15%,var(--selected),transparent 58%),var(--field)
+}
+.memory-star {display:block;width:38px;height:38px;filter:drop-shadow(0 0 8px #e6d5a861)}
+.memory-copy {display:grid;gap:2px;min-width:0}
+.memory-copy strong {font-size:15px}
+.memory-excerpt {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--muted);font-size:13px}
+.memory-intro {background:radial-gradient(ellipse at 90% 0%,var(--selected),transparent 66%),var(--panel)}
+.memory-preview>.memory-star {width:53px;height:53px;margin-block:8px}
+.memory-exclusions>.stack {padding-block:4px 10px}
+.recap-choices {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.recap-choice {display:grid;gap:3px;align-content:start;min-width:0;padding:7px;background:var(--field);border:1px solid var(--line);border-radius:12px;text-align:center}
+.recap-choice h3 {font-size:14px}
+.recap-choice small {font-size:11px}
+.recap-choice button {width:100%;min-width:0;padding:3px;font-size:12px}
+.recap-galaxy-thumb {display:block;width:100%;max-width:112px;aspect-ratio:1;margin:auto}
+.recap-entry {display:grid;gap:3px;width:100%;min-width:0;text-align:left}
+.recap-show {--recap-ink:#e8ecf5;--recap-gold:#e6d5a8}
+.recap-progress {display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px}
+.recap-progress progress {width:100%;height:9px;accent-color:var(--gold)}
+#recap-page {margin:0;font-variant-numeric:tabular-nums;color:var(--muted);font-size:13px}
+.recap-stage {min-height:clamp(210px,calc(100dvh - 342px),350px);max-height:clamp(220px,calc(100dvh - 342px),680px);overflow:auto;touch-action:pan-y;
+  border:1px solid #405174;border-radius:23px;color:var(--recap-ink);background:#080d1b}
+.recap-frame {min-height:100%;padding:20px 17px 24px;
+  background:radial-gradient(ellipse at 50% 36%,#263456 0%,#141e37 46%,#080d1b 86%);
+  overflow:hidden}
+.recap-frame h2 {color:var(--recap-gold);font-size:15px;font-weight:650;letter-spacing:.01em}
+.recap-frame .muted,.recap-frame small {color:#abb9d5}
+.recap-frame .gold {color:#e6d5a8}
+.recap-frame button:not(.primary) {background:#131f39;border-color:#455982;color:#e8ecf5}
+.recap-frame button:hover:not(.primary) {background:#233553}
+.recap-frame .chip {background:#14213b;border-color:#52658d;color:#b9caff}
+.recap-cover,.recap-ending {text-align:center}
+.recap-hero-text {font-size:clamp(25px,6.6vw,39px);line-height:1.18;font-weight:780;letter-spacing:-.05em;color:#fff3d5}
+.recap-kicker {font-size:12px;color:#a7b8e8}
+.recap-art {display:grid;place-items:center;min-width:0}
+.recap-galaxy-figure {display:block;width:min(100%,420px);aspect-ratio:1;margin:auto}
+.recap-stars .recap-galaxy-figure {width:min(72%,290px)}
+.recap-atlas {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;gap:4px}
+.recap-mini-galaxy {display:grid;justify-items:center;gap:0;min-width:0;padding:3px 2px;font-size:12px;text-align:center}
+.recap-mini-galaxy small {font-size:10px}
+.recap-mini-galaxy .recap-galaxy-thumb {max-width:86px}
+.recap-prose {color:inherit;font-size:15px}
+.recap-amount {display:grid;justify-items:center;gap:0;text-align:center;padding:4px 2px;min-width:0}
+.recap-amount strong {font-size:clamp(27px,10vw,55px);line-height:1.1;color:#fff3d5;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.recap-amount span {color:#adbee2;font-size:12px}
+.recap-stars>.recap-amount,.recap-words>.recap-amount {padding:20px 0 10px}
+.recap-stars>.recap-amount strong,.recap-words>.recap-amount strong {font-size:clamp(38px,12vw,73px)}
+.recap-facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:8px}
+.recap-facts .recap-amount {border:1px solid #3e527b;border-radius:12px;background:#0e1832a8;padding:11px 5px}
+.recap-facts .recap-amount strong {font-size:clamp(18px,5.7vw,32px)}
+.recap-constellation {display:block;width:100%;height:auto}
+.recap-heat {display:grid;gap:2px;padding:8px;border:1px solid #394f7a;border-radius:12px;background:#111d37}
+.recap-heat.monthly {grid-template-columns:repeat(7,minmax(0,1fr))}
+.recap-heat.annual {grid-template-columns:repeat(54,minmax(0,1fr));grid-template-rows:repeat(7,8px);gap:1px}
+.recap-heat-cell {display:grid;place-items:center;min-width:0;min-height:0;background:#2b3956;border-radius:2px;font-size:11px}
+.recap-heat.monthly .recap-heat-cell {min-height:24px}
+.recap-heat-cell[data-recorded=true] {background:#e6d5a8;color:#111a30}
+.recap-heat-cell[data-future=true] {opacity:.35}
+.recap-achievements {display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.recap-achievements li {display:grid;padding:8px 10px;border-bottom:1px solid #394f7a}
+.recap-meteor svg {display:block;width:min(100%,160px);height:auto;margin:auto}
+.recap-png-preview {display:block;width:auto;max-width:100%;max-height:48dvh;margin:auto;border:1px solid #52658d;border-radius:9px}
+.recap-show[data-motion=on] .recap-frame {animation:recap-enter 320ms ease-out both}
+.recap-show[data-motion=on] :is(.slide-cover,.slide-ending) .recap-art {animation:recap-starlight 820ms ease-out both}
+.recap-show[data-motion=on] .recap-meteor svg {animation:recap-meteor 680ms ease-out both}
+@keyframes recap-enter {from{opacity:.56;transform:translateX(10px)}to{opacity:1;transform:none}}
+@keyframes recap-starlight {from{opacity:.26;transform:scale(.93)}to{opacity:1;transform:none}}
+@keyframes recap-meteor {from{opacity:.25;transform:translate(-26px,12px)}to{opacity:1;transform:none}}
+@media(max-width:350px) {
+  .recap-choices {gap:4px}
+  .recap-frame {padding:14px 10px 19px}
+  .recap-atlas {gap:2px}
+}
