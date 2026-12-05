@@ -1,3 +1,4 @@
+import {SECTIONS} from './analytics.js';
 import {createBackup,downloadText,mergeBackup,parseBackup} from './backup.js';
 import {DEFAULT_CATEGORIES,deleteCategory,readAll,replaceData,saveCategory} from './database.js';
 import {button,DEFAULT_PREFS,download,el,field,fold,localDate,select,VERSION} from './utils.js';
@@ -26,6 +27,16 @@ export function renderSettings(app) {
   };
   const toggle = (key,label) => field(label,select([['on','켜기'],['off','끄기']],app.prefs[key]?'on':'off',
     value=>update({[key]:value==='on'}),{id:key}));
+  const observations=SECTIONS.map(([id,label])=>{
+    const control=el('input',{type:'checkbox',checked:!app.prefs.observatoryHidden.includes(id),'data-observation-setting':id});
+    control.addEventListener('change',()=>{
+      const current=new Set(app.prefs.observatoryHidden);
+      if(control.checked)current.delete(id);
+      else current.add(id);
+      update({observatoryHidden:[...current]});
+    });
+    return el('label',{class:'orbit-check'},control,el('span',{},label));
+  });
   const categories = el('div',{class:'stack'});
   const restoreInput = el('input',{id:'restore-file',type:'file',accept:'.json,application/json',hidden:true});
 
@@ -129,6 +140,8 @@ export function renderSettings(app) {
       toggle('galaxyLegend','별 색상 범례 표시')),
     el('section',{class:'panel stack'},el('h2',{},'홈 위젯'),
       toggle('homeCountdown','대표 D-day 위젯'),toggle('homeWishes','별똥별 소원 위젯')),
+    el('section',{class:'panel stack'},el('h2',{},'별빛 관측소'),el('p',{class:'muted'},'관측 탭에 표시할 영역'),
+      el('div',{class:'grid observation-settings'},observations)),
     el('section',{class:'panel stack'},el('h2',{},'카테고리'),categories),
     el('section',{class:'panel stack'},el('h2',{},'데이터 관리'),
       el('p',{class:'muted'},'저장된 일기 '+app.data.entries.length+'개'),

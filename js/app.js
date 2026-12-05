@@ -4,6 +4,7 @@ import {MOOD_COLORS} from './galaxy.js';
 import {renderCalendar} from './calendar.js';
 import {makeEditor} from './editor.js';
 import {renderRecords,renderSearch} from './records.js';
+import {renderObservatory} from './observatory.js';
 import {renderOrbit} from './orbit.js';
 import {renderSettings} from './settings.js';
 import {button,byId,DEFAULT_PREFS,el,localDate,prefsValid} from './utils.js';
@@ -15,7 +16,7 @@ const dialog = byId('dialog');
 const systemTheme = matchMedia('(prefers-color-scheme:dark)');
 const routeSession = crypto.randomUUID();
 history.scrollRestoration = 'manual';
-const views = {calendar:renderCalendar,records:renderRecords,orbit:renderOrbit,search:renderSearch,settings:renderSettings};
+const views = {calendar:renderCalendar,records:renderRecords,orbit:renderOrbit,search:renderSearch,observatory:renderObservatory,settings:renderSettings};
 
 function loadPrefs() {
   try {
@@ -82,14 +83,23 @@ const app = {
     main.replaceChildren(this.editor?.node || view(this));
     byId('today').hidden = this.tab !== 'calendar' || !!this.editor || !!this.universe;
     for (const tab of document.querySelectorAll('[data-tab]')) {
-      if (tab.dataset.tab === this.tab) tab.setAttribute('aria-current','page');
+      if (tab.dataset.tab === (this.tab==='search'?'records':this.tab)) tab.setAttribute('aria-current','page');
       else tab.removeAttribute('aria-current');
     }
   },
   updateRoute(push=false) {
     const state={diary:routeSession,tab:this.tab,universe:this.universe,year:this.universeYear,
-      date:this.calendar.selected,orbit:this.orbitRoute,editorDate:this.editor?.date()??null};
+      date:this.calendar.selected,orbit:this.orbitRoute,scope:this.searchScope??null,editorDate:this.editor?.date()??null};
     history[push?'pushState':'replaceState'](state,'');
+  },
+  openAnalyticsResults(scope) {
+    this.tab='search';
+    this.universe=null;
+    this.searchScope=scope;
+    this.scopedQuery='';
+    this.updateRoute(true);
+    this.render();
+    this.focusMain();
   },
   openOrbit(menu,id=null) {
     if (this.tab==='orbit'&&this.orbitRoute.menu===menu&&this.orbitRoute.id===id) return;
@@ -169,6 +179,7 @@ const app = {
       this.setCalendar(this.returnDate||localDate());
     } else {
       this.tab=state.tab;
+      this.searchScope=state.scope;
       this.orbitRoute=state.orbit??{menu:'countdowns',id:null};
       this.universe=state.universe;
       this.universeYear=state.year;
@@ -189,6 +200,7 @@ const app = {
     this.editor = null;
     this.universe=null;
     this.tab = tab;
+    this.searchScope=null;
     if(tab==='orbit') this.orbitRoute={menu:this.orbitRoute.menu,id:null};
     this.updateRoute(push);
     this.render();
@@ -292,15 +304,17 @@ document.addEventListener('visibilitychange',() => {
   }
 });
 let displayedDay=localDate();
+let displayedOffset=new Date().getTimezoneOffset();
 let dayTimer;
 function checkLocalDay() {
   clearTimeout(dayTimer);
   const now=new Date();
   const today=localDate(now);
-  if(today!==displayedDay&&!app.editor&&!dialog.open&&app.data) {
+  if((today!==displayedDay||now.getTimezoneOffset()!==displayedOffset)&&!app.editor&&!dialog.open&&app.data) {
     displayedDay=today;
+    displayedOffset=now.getTimezoneOffset();
     const scroll=window.scrollY;
-    if(app.tab==='calendar'||app.tab==='orbit') {
+    if(app.tab==='calendar'||app.tab==='orbit'||app.tab==='observatory') {
       app.render();
       window.scrollTo(0,scroll);
     }

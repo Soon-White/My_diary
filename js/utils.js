@@ -1,4 +1,4 @@
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 export const MOODS = [
   ['full', '🌕', '보름달', '매우 좋음'],
   ['waxing', '🌓', '상현달', '좋음'],
@@ -6,7 +6,7 @@ export const MOODS = [
   ['crescent', '🌙', '초승달', '좋지 않음'],
   ['new', '🌑', '삭', '매우 좋지 않음']
 ];
-export const DEFAULT_PREFS = {theme:'dark', size:16, galaxyMotion:true, galaxyGlow:true, galaxyQuality:'auto', galaxyLegend:true, homeCountdown:true, homeWishes:true};
+export const DEFAULT_PREFS = {theme:'dark', size:16, galaxyMotion:true, galaxyGlow:true, galaxyQuality:'auto', galaxyLegend:true, homeCountdown:true, homeWishes:true, observatoryHidden:[]};
 export const byId = id => document.getElementById(id);
 export const pad = n => String(n).padStart(2, '0');
 export const localDate = (date = new Date()) =>
@@ -56,5 +56,6 @@ export function download(filename, type, content) {
 export function prefsValid(prefs) {
   return prefs && ['dark','light','system'].includes(prefs.theme) && [14,16,18,20,22].includes(prefs.size) &&
     ['galaxyMotion','galaxyGlow','galaxyLegend','homeCountdown','homeWishes'].every(key=>prefs[key]===undefined||typeof prefs[key]==='boolean') &&
+    (prefs.observatoryHidden===undefined||Array.isArray(prefs.observatoryHidden)&&prefs.observatoryHidden.every(key=>typeof key==='string')) &&
     (prefs.galaxyQuality===undefined||['auto','low','high'].includes(prefs.galaxyQuality));
 }

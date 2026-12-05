@@ -45,7 +45,12 @@ async function scenario(run,options = {}) {
     assert.deepEqual(errors,[]);
   } finally { await context.close(); }
 }
-const tab = (p,name) => p.locator('[data-tab='+name+']').click();
+async function tab(p,name) {
+  if(name==='search') {
+    await p.locator('[data-tab=records]').click();
+    await p.getByRole('button',{name:'검색',exact:true}).click();
+  } else await p.locator('[data-tab='+name+']').click();
+}
 const btn = (p,name) => p.getByRole('button',{name,exact:true});
 const status = (p,regex) => p.locator('#save-status').getByText(regex).waitFor();
 const selectDay = (p,day) => p.locator('.days button').filter({hasText:new RegExp('^'+day+'(?:✦)?$')}).click();
@@ -1169,7 +1174,7 @@ test('오프라인 작성·재실행, 뒤로 가기, 설치 앱 업데이트와 
   await orbitCard(p,'오프라인 소원').waitFor();
   await context.setOffline(false);
   try {
-    workerVersion='0.3.1-test';
+    workerVersion='0.4.1-test';
     await p.evaluate(async()=>(await navigator.serviceWorker.ready).update());
     await btn(p,'저장 후 업데이트').waitFor();
     await Promise.all([p.waitForEvent('load'),btn(p,'저장 후 업데이트').click()]);
@@ -1198,4 +1203,270 @@ test('일기 1,000개를 보존한 채 궤도 저장과 앱 애니메이션 끄�
   assert.equal(data.wishes[0].countdownId,data.countdowns[0].id);
   await tab(p,'calendar');
   await skyCount(p,1000);
+}));
+
+const observe=p=>tab(p,'observatory');
+const core=(p,label)=>p.locator('#core-stats .observatory-stat').filter({has:p.getByText(label,{exact:true})}).locator('dd');
+const section=(p,id)=>p.locator('#observation-'+id);
+async function reveal(p,id) {
+  const section=p.locator('#observation-'+id);
+  if(await section.getAttribute('open')===null)await section.locator('summary').click();
+}
+const heatCell=(p,date)=>p.locator('.heat-cell[data-date="'+date+'"]');
+
+async function observationFixture(p,entries,extra={}) {
+  await p.clock.setFixedTime(new Date('2026-12-05T04:00:00Z'));
+  await p.evaluate(async ({entries,extra})=>{
+    const {openDiary,readAll,replaceData}=await import('./js/database.js');
+    const db=await openDiary();
+    try {
+      const original=await readAll(db);
+      const sample=entries.map(([date,content,attrs={}])=>({id:date,date,title:'',content,mood:null,categoryId:null,tags:[],
+        createdAt:null,updatedAt:null,...attrs}));
+      await replaceData(db,{...original,entries:sample,...extra});
+    } finally {db.close();}
+  },{entries,extra});
+  await p.reload();
+  await p.locator('.calendar').waitFor();
+}
+const sampleEntries=[
+  ['2026-11-30','예전 기록'],
+  ['2026-12-01','한 글\n👩‍👩‍👧‍👦',{title:'첫째 날',categoryId:'default-0',tags:['별','별','STAR','star'],mood:'full',createdAt:'2026-12-02T23:15:00Z'}],
+  ['2026-12-02','',{title:'본문 없음',mood:'new',updatedAt:'2026-12-05T16:00:00Z'}],
+  ['2026-12-03','🌙',{title:'짧은 밤',categoryId:'default-0',tags:['별'],mood:'crescent',createdAt:'2026-12-03T15:45:00Z'}],
+  ['2026-12-05','빛'.repeat(610),{title:'긴 밤',mood:'waxing',tags:['길이']}],
+  ['2026-12-10','미래',{title:'미래의 별'}]
+];
+
+test('관측소 빈 상태·일기 한 편·Unicode 글자 수와 본문 기준',()=>scenario(async p=>{
+  await observe(p);
+  await p.getByText('아직 관측할 별이 없어요. 첫 번째 기록부터 시작해 보세요.').waitFor();
+  assert.equal(await core(p,'저장된 일기').textContent(),'0개');
+  assert.equal(await core(p,'기록률').textContent(),'0%');
+  await observationFixture(p,[sampleEntries[1]]);
+  await observe(p);
+  assert.equal(await core(p,'저장된 일기').textContent(),'1개');
+  assert.equal(await core(p,'누적 본문').textContent(),'3자');
+  assert.equal(await core(p,'평균 일기 길이').textContent(),'3자');
+  await p.locator('#observation-length').selectOption('total');
+  assert.equal(await core(p,'누적 본문').textContent(),'5자');
+  const count=await p.evaluate(async()=>{
+    const {bodyLengths}=await import('./js/analytics.js');
+    return [bodyLengths('한🇰🇷👩🏽‍🚀'),bodyLengths('가\r\n나')];
+  });
+  assert.deepEqual(count,[{compact:3,total:3},{compact:2,total:3}]);
+}));
+test('관측 기간, 미래 제외 기록률, 평균, 사용자 지정 오류와 직전 기간 비교',()=>scenario(async p=>{
+  await observationFixture(p,sampleEntries);
+  await observe(p);
+  await p.locator('#observation-period').selectOption('month');
+  assert.equal(await core(p,'저장된 일기').textContent(),'5개');
+  assert.equal(await core(p,'기록한 날짜').textContent(),'4일');
+  assert.equal(await core(p,'기록하지 않은 날짜').textContent(),'1일');
+  assert.equal(await core(p,'기록률').textContent(),'80%');
+  assert.equal(await core(p,'누적 본문').textContent(),'616자');
+  assert.equal(await core(p,'평균 일기 길이').textContent(),'123.2자');
+  await reveal(p,'habits');
+  await section(p,'habits').getByText('비교 기준 · 2026-11-01 ~ 2026-11-05').waitFor();
+  await p.locator('#period-comparison').getByText('+4개',{exact:true}).waitFor();
+  await p.locator('#observation-period').selectOption('custom');
+  await p.locator('#observation-start').fill('2026-12-03');
+  await p.locator('#observation-end').fill('2026-12-04');
+  assert.equal(await core(p,'저장된 일기').textContent(),'1개');
+  assert.equal(await core(p,'기록률').textContent(),'50%');
+  await p.locator('#observation-end').fill('2026-12-01');
+  await p.getByRole('alert').getByText(/종료일/).waitFor();
+  assert.equal(await core(p,'기록률').textContent(),'0%');
+  await p.locator('#observation-period').selectOption('all');
+  assert.equal(await core(p,'저장된 일기').textContent(),'6개');
+  assert.equal(await core(p,'기록률').textContent(),'83.3%');
+}));
+test('연간 평년·윤년, 월/요일 정렬, 날짜 색상 3종 및 대체 선택',()=>scenario(async p=>{
+  await observationFixture(p,sampleEntries);
+  await observe(p);
+  assert.equal(await p.locator('.heat-cell').count(),365);
+  assert.equal(await heatCell(p,'2026-01-01').evaluate(e=>e.style.gridRow),'4');
+  assert.equal(await heatCell(p,'2026-12-01').getAttribute('data-color'),'written');
+  assert.equal(await heatCell(p,'2026-12-05').getAttribute('aria-current'),'date');
+  assert.equal(await heatCell(p,'2026-12-10').getAttribute('data-future'),'true');
+  await p.locator('#heat-mode').selectOption('length');
+  assert.equal(await heatCell(p,'2026-12-05').getAttribute('data-color'),'largest');
+  assert.equal(await heatCell(p,'2026-12-02').getAttribute('data-color'),'zero');
+  await p.locator('#heat-mode').selectOption('mood');
+  assert.equal(await heatCell(p,'2026-12-01').getAttribute('data-color'),'full');
+  await p.locator('#heat-year').fill('2024');
+  await p.locator('#heat-year').press('Tab');
+  assert.equal(await p.locator('.heat-cell').count(),366);
+  await btn(p,'히트맵 다음 연도').click();
+  assert.equal(await p.locator('.heat-cell').count(),365);
+  await btn(p,'현재 연도').click();
+  await p.locator('#heat-layout').selectOption('monthly');
+  assert.equal(await p.locator('.heat-month').count(),12);
+  await heatCell(p,'2026-12-01').click();
+  await btn(p,'일기 열기').click();
+  assert.equal(await p.locator('#entry-date').inputValue(),'2026-12-01');
+  await p.goBack();
+  await p.locator('#heat-date').fill('2026-12-04');
+  await btn(p,'이 날짜에 일기 쓰기').click();
+  assert.equal(await p.locator('#entry-date').inputValue(),'2026-12-04');
+}));
+test('월별·연도별·누적 그래프 수치, 미래 기간 처리',()=>scenario(async p=>{
+  await observationFixture(p,[['2025-12-31','이전 해'],...sampleEntries]);
+  await observe(p);
+  const volume=section(p,'volume');
+  await volume.getByRole('button',{name:/12월 · 일기 5개/}).click();
+  await volume.locator('.chart-readout').getByText(/달력 31일/).waitFor();
+  await p.locator('#volume-metric').selectOption('words');
+  await volume.getByText('2026년 · 누적 글자 수 · 기록률은 오늘까지').waitFor();
+  await p.locator('#volume-scope').selectOption('yearly');
+  assert.equal(await volume.locator('.chart-point').count(),2);
+  await p.locator('#volume-scope').selectOption('growth');
+  await volume.locator('.growth-line').waitFor();
+  await p.locator('#growth-date').selectOption('2025-12-31');
+  await volume.locator('.chart-readout').getByText('2025-12-31 · 누적 1개').waitFor();
+  await p.locator('#growth-date').selectOption('2026-12-05');
+  await volume.locator('.chart-readout').getByText('2026-12-05 · 누적 6개').waitFor();
+  await p.locator('#volume-scope').selectOption('monthly');
+  await p.locator('#volume-year').fill('2027');
+  await p.locator('#volume-year').press('Tab');
+  assert.equal(await volume.locator('.chart-value').first().textContent(),'—');
+}));
+test('연속 기록의 오늘·어제·중단, 최근 동률과 연도 경계',()=>scenario(async p=>{
+  const values=await p.evaluate(async()=>{
+    const {analyticsIndex,streaks}=await import('./js/analytics.js');
+    const dates=['2025-12-31','2026-01-01','2026-01-03','2026-01-04','2026-01-10'];
+    const index=analyticsIndex(dates.map(date=>({date})));
+    return ['2026-01-04','2026-01-05','2026-01-06'].map(date=>streaks(index,date));
+  });
+  assert.deepEqual(values.map(value=>value.current),[2,2,0]);
+  assert.deepEqual(values[0].longest,{start:'2026-01-03',end:'2026-01-04',days:2});
+  assert.deepEqual(values[0].history[1],{start:'2025-12-31',end:'2026-01-01',days:2});
+  await observationFixture(p,sampleEntries);
+  await observe(p);
+  assert.equal(await core(p,'현재 연속 · 전체').textContent(),'1일');
+  await p.locator('#heat-date').fill('2026-12-04');
+  await btn(p,'이 날짜에 일기 쓰기').click();
+  await p.locator('#entry-content').fill('연결된 기록');
+  await btn(p,'돌아가기').click();
+  await p.waitForFunction(()=>[...document.querySelectorAll('#core-stats dd')].some((node,i)=>i===8&&node.textContent==='6일'));
+  await btn(p,'일기 열기').click();
+  await btn(p,'일기 삭제').click();
+  await dialogAction(p,'삭제');
+  await p.locator('#core-stats').waitFor();
+  assert.equal(await core(p,'현재 연속 · 전체').textContent(),'1일');
+}));
+test('요일·시간대는 현지 최초 시각과 대상 날짜를 구분하고 수정 시각을 제외',()=>scenario(async p=>{
+  await observationFixture(p,sampleEntries);
+  await observe(p);
+  await p.locator('#observation-period').selectOption('all');
+  await reveal(p,'habits');
+  const habits=section(p,'habits');
+  await habits.getByText(/최초 작성 시각이 없는 일기 4개/).waitFor();
+  await habits.getByText('가장 자주 기록한 시간 · 00:00~00:59').waitFor();
+  await p.locator('#habit-weekday').selectOption('actual');
+  assert.equal(await habits.getByRole('button',{name:'목요일 · 1',exact:true}).count(),1);
+  assert.equal(await habits.getByRole('button',{name:'금요일 · 1',exact:true}).count(),1);
+  assert.equal(await habits.locator('.chart-point').count(),31);
+}));
+test('카테고리·중복 태그 집계, 검색으로 연결과 기존 검색 유지',()=>scenario(async p=>{
+  await observationFixture(p,sampleEntries);
+  await observe(p);
+  await p.locator('#observation-period').selectOption('all');
+  await reveal(p,'groups');
+  const groups=section(p,'groups');
+  await groups.getByText('2개 · 33.3% · 4자',{exact:true}).waitFor();
+  await groups.getByText('#별 · 2개 · 33.3%',{exact:true}).waitFor();
+  await groups.getByText(/#star · 1개/i).waitFor();
+  await groups.getByRole('button',{name:/^일상/}).click();
+  await p.getByText('검색 결과 2개').waitFor();
+  await p.goBack();
+  await groups.getByRole('button',{name:/^#별 /}).click();
+  await p.getByText('검색 결과 2개').waitFor();
+  await p.locator('#search-query').fill('짧은');
+  await p.getByText('검색 결과 1개').waitFor();
+  await tab(p,'records');
+  await btn(p,'검색').click();
+  await p.locator('#search-query').fill('미래');
+  await p.getByText('검색 결과 1개').waitFor();
+}));
+test('특별한 기록·궤도 요약으로 이동하고 통계 열람은 원본 유지',()=>scenario(async p=>{
+  const time='2026-12-01T00:00:00Z';
+  await observationFixture(p,sampleEntries,{countdowns:[
+    {id:'running',title:'가상 일정',mode:'countdown',repeat:'none',targetDate:'2026-12-14',startDate:null,completedAt:null},
+    {id:'done',title:'완료 일정',mode:'countdown',repeat:'none',targetDate:'2026-12-01',startDate:null,completedAt:time}
+  ],wishes:[{id:'wish-a',status:'active'},{id:'wish-b',status:'achieved'},{id:'wish-c',status:'archived'}]});
+  const original=await orbitData(p);
+  await observe(p);
+  await reveal(p,'special');
+  const special=section(p,'special');
+  await special.getByRole('button',{name:/가장 긴 이야기.*긴 밤/}).click();
+  assert.equal(await p.locator('#entry-date').inputValue(),'2026-12-05');
+  await p.goBack();
+  await special.getByRole('button',{name:/가장 많은 별이 빛난 달/}).click();
+  await p.getByText('검색 결과 5개').waitFor();
+  await p.goBack();
+  await reveal(p,'orbit');
+  const orbit=section(p,'orbit');
+  await orbit.getByText('전체 2개 · 진행 중 1개 · 완료 1개').waitFor();
+  await orbit.getByText('이루어진 소원 1개 · 보관된 소원 1개').waitFor();
+  assert.deepEqual(await orbitData(p),original);
+}));
+test('복원 후 관측 갱신 및 설정으로 영역 숨기기, 오프라인과 좁은 레이아웃',()=>scenario(async (p,context)=>{
+  await tab(p,'settings');
+  const old=JSON.parse(await generatedBackup(p,1000));
+  old.appVersion='0.3.0';
+  delete old.settings.observatoryHidden;
+  await restore(p,JSON.stringify(old));
+  await dialogAction(p,'복원');
+  await p.getByText('백업을 복원했어요.').waitFor();
+  await p.locator('[data-observation-setting=habits]').uncheck();
+  await p.locator('#galaxyMotion').selectOption('off');
+  await p.locator('#theme').selectOption('light');
+  await ready(p);
+  await context.setOffline(true);
+  await p.reload();
+  await observe(p);
+  await p.locator('#observation-period').selectOption('all');
+  assert.equal(await core(p,'저장된 일기').textContent(),'1,000개');
+  assert.equal(await section(p,'habits').count(),0);
+  assert.equal(await p.locator('main').getAttribute('data-motion'),'off');
+  assert.equal(await p.locator('html').getAttribute('data-theme'),'light');
+  for(const [width,height] of [[320,700],[360,750],[412,850],[480,920],[768,1024],[850,412]]) {
+    await p.setViewportSize({width,height});
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),String(width));
+  }
+  await tab(p,'calendar');
+  await p.locator('.galaxy-panel').waitFor();
+  await tab(p,'orbit');
+  await p.locator('.orbit-tabs').waitFor();
+}));
+test('긴 Unicode 본문 5,000개에서 분할 집계와 재사용',()=>scenario(async (p,context)=>{
+  await p.clock.setFixedTime(new Date('2026-12-05T04:00:00Z'));
+  await p.evaluate(async()=>{
+    const {openDiary,readAll,replaceData}=await import('./js/database.js');
+    const {shiftDate}=await import('./js/analytics.js');
+    const db=await openDiary();
+    const data=await readAll(db);
+    const content='한글 단어와 공백 '.repeat(54)+'👩🏽‍🚀';
+    data.entries=Array.from({length:5000},(_,index)=>{
+      const date=shiftDate('2012-01-01',index);
+      return {id:date,date,title:'가상 성능 일기',content,mood:null,categoryId:null,tags:['관측'],
+        createdAt:null,updatedAt:null};
+    });
+    await replaceData(db,data);
+    db.close();
+  });
+  await p.reload();
+  await observe(p);
+  const start=performance.now();
+  await p.locator('#observation-period').selectOption('all');
+  await core(p,'저장된 일기').getByText('5,000개',{exact:true}).waitFor();
+  assert.equal(await core(p,'누적 본문').textContent(),'1,895,000자');
+  const cold=Math.round(performance.now()-start);
+  const warmStart=performance.now();
+  await p.locator('#observation-length').selectOption('total');
+  await core(p,'누적 본문').getByText('2,705,000자',{exact:true}).waitFor();
+  console.log('5,000개 Chromium 집계: 최초 '+cold+'ms, 캐시 재사용 '+Math.round(performance.now()-warmStart)+'ms');
+  await reveal(p,'groups');
+  await section(p,'groups').getByText('#관측 · 5,000개 · 100%',{exact:true}).waitFor();
 }));

@@ -90,26 +90,35 @@ export function renderRecords(app) {
     choices('category','카테고리',[['','모든 카테고리'],['-','미분류'],...app.data.categories.map(c => [c.id,c.name])]),
     choices('tag','태그',[['','모든 태그'],...tagOptions]));
   update();
-  return el('section',{class:'stack'},el('div',{class:'row between'},el('h1',{},'기록'),button('일기 쓰기',() => app.openEditor(localDate()),{class:'primary'})), controls,results);
+  return el('section',{class:'stack'},el('div',{class:'row between'},el('h1',{},'기록'),el('div',{class:'row'},button('검색',()=>app.openAnalyticsResults(null)),button('일기 쓰기',() => app.openEditor(localDate()),{class:'primary'}))), controls,results);
 }
 export function renderSearch(app) {
   const results = el('div',{class:'stack'});
-  const input = el('input',{id:'search-query',type:'search',value:app.query,placeholder:'제목, 본문, 태그, 카테고리',autocomplete:'off'});
-  const index = [...app.data.entries].sort((a,b) => sortDates(b,a)).map(entry => ({
+  const scope=app.searchScope;
+  const queryKey=scope?'scopedQuery':'query';
+  const input = el('input',{id:'search-query',type:'search',value:app[queryKey]||'',placeholder:'제목, 본문, 태그, 카테고리',autocomplete:'off'});
+  const scoped=entry=>!scope||(
+    (!scope.range||entry.date>=scope.range.start&&entry.date<=scope.range.end)&&
+    (scope.category===undefined||(scope.category===null
+      ?!app.data.categories.some(category=>category.id===entry.categoryId):entry.categoryId===scope.category))&&
+    (!scope.tag||entry.tags.some(tag=>fold(tag.trim())===scope.tag)));
+  const index = app.data.entries.filter(scoped).sort((a,b) => sortDates(b,a)).map(entry => ({
     entry, terms:[entry.title,entry.content,app.categoryName(entry.categoryId),...entry.tags].map(fold)
   }));
   let frame;
   function update() {
-    app.query = input.value;
-    const query = fold(app.query.trim());
-    if (!query) {
+    app[queryKey] = input.value;
+    const query = fold(input.value.trim());
+    if (!query&&!scope) {
       results.replaceChildren(el('p',{class:'panel muted'},'검색어를 입력해 주세요.'));
       return;
     }
     const found = index.filter(({terms}) => terms.some(term => term.includes(query))).map(({entry}) => entry);
     results.replaceChildren(el('p',{class:'muted','aria-live':'polite'},'검색 결과 '+found.length+'개'),paginated(app,found,query));
   }
-  input.addEventListener('input',() => { app.query = input.value; cancelAnimationFrame(frame); frame = requestAnimationFrame(update); });
+  input.addEventListener('input',() => { app[queryKey] = input.value; cancelAnimationFrame(frame); frame = requestAnimationFrame(update); });
   update();
-  return el('section',{class:'stack'},el('h1',{},'검색'),el('div',{class:'panel'},field('일기 검색',input)),results);
+  return el('section',{class:'stack'},el('div',{class:'row between'},el('h1',{},scope?scope.label:'검색'),button('돌아가기',()=>app.back())),
+    scope?.range?el('p',{class:'muted'},scope.range.start+' ~ '+scope.range.end):null,
+    el('div',{class:'panel'},field('일기 검색',input)),results);
 }
