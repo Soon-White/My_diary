@@ -1,16 +1,18 @@
+import {writeDraft} from './drafts.js';
 import {revisionDialog} from './protection.js';
 import {diaryMetadata,moonButton,phaseForKey} from './moon.js';
 import {deleteEntry,saveEntry} from './database.js';
 import {downloadText,tagObjects} from './backup.js';
 import {button,el,entryTitle,field,fold,moodFor,MOODS,select,tagsFrom,validDate} from './utils.js';
 
-export function makeEditor(app,date) {
+export function makeEditor(app,date,recovery=null) {
   let saved = app.data.entries.find(e => e.date === date);
-  let draft = saved ? {...saved,tags:[...saved.tags]} : {
+  const draftKey=recovery?.key??crypto.randomUUID();
+  let draft = recovery?.draft ?? (saved ? {...saved,tags:[...saved.tags]} : {
     id:crypto.randomUUID(),date,title:'',content:'',mood:null,categoryId:null,tags:[],createdAt:null,updatedAt:null
-  };
-  let revision = 0, committed = 0, timer, writing, deleting = false, closing = false, checkpoint = true, lastCheckpoint = 0;
-  const status = el('span',{role:'status',id:'save-status'},saved ? '저장 완료' : '작성 중');
+  });
+  let revision = recovery?1:0, committed = 0, timer, writing, deleting = false, closing = false, checkpoint = true, lastCheckpoint = 0;
+  const status = el('span',{role:'status',id:'save-status'},recovery ? '복구한 초안 · 저장 전' : saved ? '저장 완료' : '작성 중');
   const stamp = el('span',{id:'save-time'});
   const count = el('span',{id:'character-count'});
   const metadata = el('div',{class:'entry-metadata stack'});
@@ -19,12 +21,13 @@ export function makeEditor(app,date) {
   const setStamp = () => { stamp.textContent = saved?.updatedAt ? '마지막 저장 '+new Date(saved.updatedAt).toLocaleTimeString('ko-KR') : ''; };
   setStamp();
 
-  const dateInput = el('input',{id:'entry-date',type:'date',value:date,min:'0001-01-01',max:'9999-12-31',required:true});
+  const dateInput = el('input',{id:'entry-date',type:'date',value:draft.date,min:'0001-01-01',max:'9999-12-31',required:true});
   const title = el('input',{id:'entry-title',value:draft.title,placeholder:'제목을 입력하세요 (선택)'});
   const content = el('textarea',{id:'entry-content',placeholder:'오늘의 이야기를 남겨 보세요.'},draft.content);
   const category = select([['','미분류'],...app.data.categories.map(c => [c.id,c.name])], draft.categoryId || '',
     value => change({categoryId:value || null}),{id:'entry-category'});
   const tagInput = el('input',{id:'entry-tag',list:'tag-suggestions',placeholder:'태그 입력 후 추가',autocomplete:'off'});
+  tagInput.value=recovery?.pendingTag??'';
   const suggestions = el('datalist',{id:'tag-suggestions'});
   const tags = el('div',{class:'chips'});
   const moods = el('div',{class:'moods',role:'group','aria-label':'기분'});
@@ -87,15 +90,20 @@ export function makeEditor(app,date) {
     tagInput.value = '';
     if (JSON.stringify(next) !== JSON.stringify(draft.tags)) change({tags:next});
     drawTags();
+    persist();
   }
   const fields = ['date','title','content','mood','categoryId','tags'];
   const equivalent = (left,right,key) => key==='tags'
     ? JSON.stringify(left.tags)===JSON.stringify(right.tags) : left[key]===right[key];
+  function persist() {
+    return writeDraft(draftKey,revision!==committed||tagInput.value.trim()
+      ? {base:saved??null,date:saved?.date??date,draft,pendingTag:tagInput.value,time:Date.now()} : null);
+  }
   function change(values) {
     if (Object.keys(values).every(key=>equivalent(draft,values,key))) return;
     Object.assign(draft,values);
     revision++;
-    status.textContent = '작성 중';
+    status.textContent = persist()?'작성 중':'작성 중 · 임시 복구 사본을 저장할 수 없어요.';
     status.classList.remove('error');
     clearTimeout(timer);
     timer = setTimeout(() => flush(false),700);
@@ -110,11 +118,13 @@ export function makeEditor(app,date) {
     if (revision === committed) return Promise.resolve(true);
     if (!saved && !draft.title.trim() && !draft.content.trim() && !draft.mood && !draft.categoryId && !draft.tags.length) {
       committed = revision;
+      persist();
       status.textContent = '작성 중';
       return Promise.resolve(true);
     }
     if (saved && fields.every(key=>equivalent(saved,draft,key))) {
       committed = revision;
+      persist();
       status.textContent = '저장 완료';
       status.classList.remove('error');
       return Promise.resolve(true);
@@ -126,10 +136,11 @@ export function makeEditor(app,date) {
     const entry = {...draft,createdAt:saved?saved.createdAt??null:time,updatedAt:time};
     status.textContent = '저장 중';
     const entryTags = tagObjects(entry.tags);
-    writing = saveEntry(app.db,entry,saved?.updatedAt ?? null,entryTags,capture?app.prefs.revisionLimit:0).then(() => {
+    writing = saveEntry(app.db,entry,saved?.updatedAt ?? null,entryTags,capture?app.prefs.revisionLimit:0,saved??null).then(() => {
       const isNew = !saved;
       saved = entry;
       committed = target;
+      persist();
       checkpoint=false;
       if(capture)lastCheckpoint=Date.now();
       app.putEntry(entry,entryTags,isNew);
@@ -163,6 +174,7 @@ export function makeEditor(app,date) {
     if (writing) await writing;
     try {
       await deleteEntry(app.db,saved);
+      writeDraft(draftKey,null);
       app.removeEntry(saved);
       app.leaveEditor(saved.date,'일기를 삭제했어요.');
     } catch {
@@ -178,6 +190,7 @@ export function makeEditor(app,date) {
   dateInput.addEventListener('input',() => {change({date:dateInput.value});if(validDate(draft.date))updateMetadata();});
   title.addEventListener('input',() => change({title:title.value}));
   content.addEventListener('input',() => { change({content:content.value}); updateCount(); });
+  tagInput.addEventListener('input',()=>{if(!persist())status.textContent='태그 입력 중 · 임시 복구 사본을 저장할 수 없어요.';});
   tagInput.addEventListener('keydown',event => {
     if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addTags(); }
   });

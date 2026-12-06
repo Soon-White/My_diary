@@ -2076,3 +2076,97 @@ test('v0.7 백업 알림 연기와 휴지통·이력·추억 제외의 체크섬
   });
   assert.deepEqual(result,{version:4,count:1,entry:'다음 문장',initial:true,excluded:'backup-archive',prior:'첫 문장',due:true,deferred:true});
 }));
+
+test('v1.0 강제 종료 후 저장 전 초안을 다시 열고 정상 저장',()=>scenario(async(p,context)=>{
+  await btn(p,'오늘의 별을 기록하기').click();
+  // Keep the ordinary IndexedDB debounce pending until the renderer exits.
+  await p.evaluate(()=>{
+    const schedule=window.setTimeout;
+    window.setTimeout=(fn,time,...args)=>schedule(fn,time===700?60000:time,...args);
+  });
+  await p.locator('#entry-content').fill('가상 강제 종료 복구 본문 🌙');
+  await p.locator('#entry-tag').fill('복구 태그');
+  const cdp=await context.newCDPSession(p);
+  const crashed=p.waitForEvent('crash');
+  void cdp.send('Page.crash').catch(()=>{});
+  await crashed;
+  const reopened=await context.newPage();
+  await reopened.goto(base);
+  await reopened.getByRole('button',{name:/초안 복구/}).click();
+  assert.equal(await reopened.locator('#entry-content').inputValue(),'가상 강제 종료 복구 본문 🌙');
+  assert.equal(await reopened.locator('#entry-tag').inputValue(),'복구 태그');
+  await btn(reopened,'저장').click();
+  await status(reopened,/저장 완료/);
+  await reopened.reload();
+  await reopened.getByText('가상 강제 종료 복구 본문 🌙',{exact:true}).first().waitFor();
+  assert.equal(await reopened.getByRole('button',{name:/초안 복구/}).count(),0);
+}));
+test('v1.0 두 창에서 변경한 버전과 삭제된 구형 일기를 오래된 초안이 덮어쓰지 않음',()=>scenario(async(p,context)=>{
+  const id='legacy-without-stamp';
+  await p.evaluate(async id=>{
+    const {openDiary,saveEntry}=await import('./js/database.js');
+    const {localDate}=await import('./js/utils.js');
+    const db=await openDiary();
+    await saveEntry(db,{id,date:localDate(),title:'가상 구형 일기',content:'원본',mood:null,categoryId:null,tags:[],createdAt:null,updatedAt:null},null,[]);
+    db.close();
+  },id);
+  await p.reload();
+  const other=await context.newPage();
+  await other.goto(base);
+  await editing(p,'원본');
+  await editing(other,'원본');
+  await btn(other,'일기 삭제').click();
+  await dialogAction(other,'삭제');
+  await other.locator('.calendar').waitFor();
+  await p.locator('#entry-content').fill('뒤늦은 가상 본문');
+  await btn(p,'저장').click();
+  await status(p,/저장 실패/);
+  assert.equal(await p.locator('#entry-content').inputValue(),'뒤늦은 가상 본문');
+  const snapshot=await orbitData(other);
+  assert.equal(snapshot.entries.length,0);
+  assert.equal(snapshot.trash[0].entry.content,'원본');
+}));
+test('v1.0 여덟 출시 계열 백업 구조, 취소·복원 경쟁과 악성 문자열의 로컬 처리',()=>scenario(async(p,context)=>{
+  const traffic=[];
+  context.on('request',request=>traffic.push({url:request.url(),method:request.method(),data:request.postData()}));
+  const result=await p.evaluate(async()=>{
+    const {openDiary,readAll,saveEntry,replaceData}=await import('./js/database.js');
+    const {createBackup}=await import('./js/backup.js');
+    const {protectedBackup,readBackup}=await import('./js/backup-v4.js');
+    const {DEFAULT_PREFS,localDate}=await import('./js/utils.js');
+    const db=await openDiary();
+    const timestamp=new Date().toISOString();
+    const entry={id:'local-only',date:localDate(),title:'보안 테스트',content:'<img src=https://example.com/synthetic-marker onerror=alert(1)>',mood:null,categoryId:null,tags:[],createdAt:timestamp,updatedAt:timestamp};
+    const before=await readAll(db);
+    const data={...before,entries:[entry]};
+    const old=[['0.1.0',1],['0.2.0',1],['0.3.0',2],['0.4.0',2],['0.5.0',3],['0.6.0',3]];
+    const formats=[];
+    for(const [appVersion,formatVersion] of old){
+      const source={...createBackup(data,DEFAULT_PREFS),appVersion,formatVersion};
+      delete source.trash;delete source.diaryRevisions;
+      if(formatVersion<3){delete source.memoryExclusions;delete source.memoryHistory;}
+      if(formatVersion<2){delete source.countdowns;delete source.wishes;}
+      formats.push((await readBackup(JSON.stringify(source))).formatVersion);
+    }
+    const previous=await fetch('./js/utils.js').then(r=>r.text());
+    const current=await protectedBackup(data,DEFAULT_PREFS,[]);
+    formats.push((await readBackup(JSON.stringify(current))).formatVersion);
+    await saveEntry(db,entry,null,[]);
+    let rejected=false;
+    try{await replaceData(db,before,before);}catch{rejected=true;}
+    const after=await readAll(db);db.close();
+    return {formats,rejected,retained:after.entries[0].id,appVersion:current.appVersion,raw:JSON.stringify(current),source:previous.includes('1.0.0')};
+  });
+  assert.deepEqual(result.formats,[1,1,2,2,3,3,4]);
+  assert.ok(result.rejected&&result.source);
+  assert.equal(result.appVersion,'1.0.0');
+  assert.equal(result.retained,'local-only');
+  await tab(p,'settings');
+  await restore(p,result.raw);
+  await p.locator('dialog').getByText(/SHA-256 일치/).waitFor();
+  await dialogAction(p,'취소');
+  await p.reload();
+  await p.getByText(/synthetic-marker/).first().waitFor();
+  assert.equal(await p.locator('img[src*="synthetic-marker"]').count(),0);
+  assert.ok(traffic.every(row=>row.url.startsWith(base)&&row.method==='GET'&&!row.data&&!row.url.includes('synthetic-marker')));
+}));

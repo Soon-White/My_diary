@@ -1,3 +1,4 @@
+import {pendingDrafts,writeDraft} from './drafts.js';
 import {cleanTrash,clearMemoryExclusions,openDiary,readAll,setMemoryExclusion} from './database.js';
 import {renderGalaxyDetail,renderYear} from './universe.js';
 import {MOOD_COLORS} from './galaxy.js';
@@ -176,10 +177,10 @@ const app = {
     this.render();
     this.focusMain();
   },
-  openEditor(date) {
+  openEditor(date,recovery=null) {
     if (this.editor) return;
     this.updateRoute();
-    this.editor = makeEditor(this,date);
+    this.editor = makeEditor(this,date,recovery);
     this.updateRoute(true);
     this.render();
     this.focusMain();
@@ -415,11 +416,42 @@ for (const tab of document.querySelectorAll('[data-tab]')) {
   tab.addEventListener('click',() => app.navigate(tab.dataset.tab));
 }
 
+function showPendingDrafts() {
+  const drafts=pendingDrafts();
+  if(!drafts.length){notice.hidden=true;return;}
+  const open=async record=>{
+    await app.refresh();
+    const current=app.data.entries.find(entry=>entry.id===record.draft.id);
+    const occupied=app.data.entries.some(entry=>entry.date===record.draft.date&&entry.id!==record.draft.id);
+    // An interrupted save can have committed before the recovery copy was removed.
+    const same=current&&['date','title','content','mood','categoryId','tags'].every(key=>
+      JSON.stringify(current[key])===JSON.stringify(record.draft[key]));
+    if(same&&!record.pendingTag){
+      writeDraft(record.key,null);showPendingDrafts();return;
+    }
+    if(occupied||JSON.stringify(current??null)!==JSON.stringify(record.base)){
+      const copied=el('textarea',{readonly:true,rows:8,'aria-label':'복구할 본문'},record.draft.content);
+      const remove=await app.prompt('초안과 저장된 일기가 달라요',[
+        el('p',{},'다른 날짜의 일기나 새로 저장된 버전을 덮어쓰지 않았어요. 필요한 제목과 본문을 복사해 주세요.'),
+        el('p',{},record.draft.title),copied
+      ],'초안 삭제');
+      if(remove) writeDraft(record.key,null);
+      showPendingDrafts();return;
+    }
+    app.openEditor(record.date,record);
+    notice.hidden=true;
+  };
+  notice.replaceChildren(el('p',{},'저장되지 않은 초안이 있어요.'),
+    ...drafts.map(record=>button('초안 복구 · '+(record.draft.date||record.date),()=>void open(record).catch(()=>app.notify('초안을 열지 못했어요. 다시 시도해 주세요.')))));
+  notice.hidden=false;
+}
+
 try {
   app.db = await openDiary();
   await cleanTrash(app.db).catch(()=>{});
   await app.refresh();
   app.render();
+  showPendingDrafts();
   registerOffline();
 } catch (error) {
   main.replaceChildren(el('div',{class:'panel stack'},el('h1',{},'일기를 열 수 없어요'),

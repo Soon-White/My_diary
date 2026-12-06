@@ -56,11 +56,12 @@ export async function readAll(db, includeProtection = true) {
   });
   return Object.fromEntries(names.map(name => [name,requests[name].result]));
 }
-export function saveEntry(db, entry, expected, tags, limit=0) {
+export function saveEntry(db, entry, expected, tags, limit=0, base=undefined) {
   return run(db, ['entries','categories','tags',...(limit?['diaryRevisions']:[])], 'readwrite', stores => {
     const current = stores.entries.get(entry.id);
     current.onsuccess = () => {
-      if ((current.result?.updatedAt ?? null) !== expected) {
+      if ((current.result?.updatedAt ?? null) !== expected ||
+          base!==undefined && JSON.stringify(current.result??null)!==JSON.stringify(base)) {
         current.transaction.abort();
         return;
       }

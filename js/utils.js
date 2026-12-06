@@ -1,4 +1,4 @@
-export const VERSION = '0.7.0';
+export const VERSION = '1.0.0';
 export const MOODS = [
   ['full', '🌕', '보름달', '매우 좋음'],
   ['waxing', '🌓', '상현달', '좋음'],

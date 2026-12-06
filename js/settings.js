@@ -1,3 +1,4 @@
+import {pendingDrafts,writeDraft} from './drafts.js';
 import {celestialSettings} from './celestial.js';
 import {homeLayout,themePreview} from './cosmic-controls.js';
 import {exclusionSettings} from './memories.js';
@@ -143,6 +144,7 @@ export function renderSettings(app) {
     if (!await app.confirm('전체 데이터 삭제','모든 일기, D-day, 소원, 태그, 사용자 카테고리와 환경설정을 삭제할까요?','계속')) return;
     if (!await app.confirm('전체 데이터 삭제 확인','이 작업은 되돌릴 수 없어요. 기본 카테고리와 기본 설정으로 초기화합니다.','모두 삭제')) return;
     await replaceData(app.db,{entries:[],tags:[],categories:DEFAULT_CATEGORIES});
+    for(const draft of pendingDrafts())writeDraft(draft.key,null);
     app.starEffects.clear();
     app.memory.restore();
     const prefsSaved = app.setPrefs(DEFAULT_PREFS);
@@ -221,5 +223,6 @@ export function renderSettings(app) {
       el('p',{class:'muted'},'비밀번호 잠금과 데이터 암호화는 제공되지 않습니다. 브라우저 데이터를 지우거나 기기를 바꾸기 전에 JSON으로 백업하세요.'),
       el('p',{class:'muted'},'처음 온라인으로 열어 앱 파일을 저장하면 오프라인에서도 사용할 수 있습니다.'),
       el('p',{class:'muted'},'Android Chrome의 ⋮ 메뉴에서 앱 설치 또는 홈 화면에 추가를 선택하세요.'),
+      el('p',{},el('a',{href:'./docs/user-guide.html'},'사용자 이용 안내서')),
       button('앱 설치',() => app.install(),{hidden:!app.installEvent})));
 }

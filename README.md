@@ -1,6 +1,8 @@
 # 별의 기록 · Star Diary
 
-별의 기록 v0.7.0은 오늘의 이야기를 밤하늘에 별 하나처럼 남기는 한국어 모바일 일기입니다. HTML, CSS, JavaScript 정적 파일로 실행되며 앱 사용에 계정이나 빌드 도구가 필요하지 않습니다.
+별의 기록 v1.0.0은 오늘의 이야기를 밤하늘에 별 하나처럼 남기는 한국어 모바일 일기입니다. HTML, CSS, JavaScript 정적 파일로 실행되며 앱 사용에 계정이나 빌드 도구가 필요하지 않습니다.
+
+[공식 앱](https://soon-white.github.io/My_diary/) · [사용자 안내서](docs/user-guide.md) · [개인정보 안내](docs/privacy.md) · [변경 이력](CHANGELOG.md)
 
 ## Android에서 열기
 
@@ -31,6 +33,15 @@ NODE_PATH=/path/to/node_modules CHROMIUM_PATH=/usr/bin/chromium node --test test
 
 Playwright가 관리하는 Chromium을 설치했다면 `CHROMIUM_PATH`를 생략할 수 있습니다. 테스트 서버는 임의의 로컬 포트에서 앱을 `/My_diary/`에 제공하며 임시 브라우저 컨텍스트와 가상의 일기를 사용합니다.
 
-[v0.6.0 구현 보고서](docs/implementation-v060.md)
+## 프로젝트 구성
 
-- [v0.7.0 구현 보고서](docs/implementation-v070.md)
+- `index.html`, `css/`, `assets/`에 화면 구조, 스타일, 아이콘을 보관합니다.
+- `js/`에는 바닐라 JavaScript로 작성한 일기·IndexedDB·백업·은하 모듈이 있습니다.
+- `manifest.webmanifest`와 `sw.js`로 앱 설치와 오프라인 캐시를 관리합니다.
+- `tests/`와 `docs/`에는 브라우저 테스트와 안내서·구현 보고서를 보관합니다.
+
+## 화면과 제한 사항
+
+[홈 은하](docs/screenshots-v100/home.png) · [연간 우주](docs/screenshots-v100/annual.png) · [관측소](docs/screenshots-v100/observatory.png) · [일기책](docs/screenshots-v100/book-cover.png)
+
+앱은 브라우저 프로필별로 기록을 저장하며 기기 간 동기화와 자동 파일 백업을 지원하지 않습니다. PDF는 시스템 인쇄를 사용하므로 Android 브라우저와 기기에 따라 PDF 저장 메뉴가 달라질 수 있습니다. 설치형 앱은 **저장 후 업데이트**가 표시되면 거기서 갱신할 수 있습니다. [v1.0.0 최종 보고서](docs/implementation-v100.md)
