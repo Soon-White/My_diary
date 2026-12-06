@@ -57,10 +57,9 @@ async function tab(p,name) {
 const btn = (p,name) => p.getByRole('button',{name,exact:true});
 const status = (p,regex) => p.locator('#save-status').getByText(regex).waitFor();
 const selectDay = (p,day) => p.locator('.days button').filter({hasText:new RegExp('^'+day+'(?:✦)?$')}).click();
-async function note(p,body,manual = true) {
+async function note(p,body) {
   await btn(p,'일기 쓰기').click();
   await p.locator('#entry-content').fill(body);
-  if (manual) await btn(p,'저장').click();
   await status(p,/저장 완료/);
 }
 async function ready(p) {
@@ -83,8 +82,12 @@ async function editing(p,body) {
 }
 
 test('신규 일기 수동 저장, 글자 수, 저장 시간',() => scenario(async p => {
-  await note(p,'별빛\n달빛');
+  await btn(p,'일기 쓰기').click();
+  await p.locator('#entry-content').fill('별빛\n달빛');
   await p.locator('#character-count').getByText('5자').waitFor();
+  await btn(p,'저장').click();
+  await p.getByText('별이 기록되었습니다.').waitFor();
+  await editing(p,'별빛\n달빛');
   assert.match(await p.locator('#save-time').textContent(),/마지막 저장/);
 }));
 test('기존 일기 수정과 화면 이동 저장',() => scenario(async p => {
@@ -160,8 +163,7 @@ test('윤년과 월말, 미래 날짜 저장',() => scenario(async p => {
   await p.locator('#entry-date').fill('2032-02-29');
   await p.locator('#entry-content').fill('미래의 윤일');
   await btn(p,'저장').click();
-  await status(p,/저장 완료/);
-  await btn(p,'돌아가기').click();
+  await p.locator('.calendar').waitFor();
   assert.equal(await p.locator('.days button').count(),29);
   await p.locator('.card strong').getByText('미래의 윤일',{exact:true}).waitFor();
 }));
@@ -442,7 +444,8 @@ test('저장 트랜잭션 실패 후 입력 유지 및 재시도',() => scenario
   assert.equal(await p.locator('#entry-content').inputValue(),'유지할 초안');
   await p.evaluate(() => { IDBDatabase.prototype.transaction = window.originalTransaction; });
   await btn(p,'저장').click();
-  await status(p,/저장 완료/);
+  await p.getByText('별이 기록되었습니다.').waitFor();
+  await editing(p,'유지할 초안');
 }));
 test('전체 삭제의 두 번째 확인 취소 시 데이터 유지',() => scenario(async p => {
   await note(p,'보호할 기록');
@@ -644,8 +647,6 @@ test('은하 날짜 선택, 신규 저장, 기분 변경, 삭제 및 미래 날�
   await p.locator('#entry-content').fill('은하에서 작성한 테스트 일기');
   await btn(p,'보름달 · 매우 좋음').click();
   await btn(p,'저장').click();
-  await status(p,/저장 완료/);
-  await p.goBack();
   await skyCount(p,1);
   assert.equal((await drawing(p,1,true))[0][3],'#ffd580');
   await btn(p,'일기 열기').click();
@@ -713,7 +714,6 @@ test('첫 저장 시각과 마지막 수정 시각, 단순 열람, 시각이 없
   await btn(p,'일기 쓰기').click();
   const before=Date.now();
   await p.locator('#entry-content').fill('시각 검증');
-  await btn(p,'저장').click();
   await status(p,/저장 완료/);
   const [created]=await databaseEntries(p);
   assert.ok(Date.parse(created.createdAt)>=before);
@@ -726,7 +726,8 @@ test('첫 저장 시각과 마지막 수정 시각, 단순 열람, 시각이 없
   assert.equal(read.updatedAt,created.updatedAt);
   await p.locator('#entry-content').fill('수정 시각 검증');
   await btn(p,'저장').click();
-  await status(p,/저장 완료/);
+  await p.getByText('기록이 저장되었습니다.').waitFor();
+  await p.locator('.calendar').waitFor();
   const [changed]=await databaseEntries(p);
   assert.equal(changed.createdAt,created.createdAt);
   assert.ok(changed.updatedAt>created.updatedAt);
@@ -1942,7 +1943,6 @@ test('v0.7 휴지통 충돌 교체·복원과 수정 이력 보존·만료',()=>
   await btn(p,'돌아가기').click();
   await editing(p,'처음 본문');
   await p.locator('#entry-content').fill('수정 본문');
-  await btn(p,'저장').click();
   await status(p,/저장 완료/);
   await btn(p,'수정 이력').click();
   await p.locator('dialog details summary').first().click();
@@ -2096,7 +2096,7 @@ test('v1.0 강제 종료 후 저장 전 초안을 다시 열고 정상 저장',(
   assert.equal(await reopened.locator('#entry-content').inputValue(),'가상 강제 종료 복구 본문 🌙');
   assert.equal(await reopened.locator('#entry-tag').inputValue(),'복구 태그');
   await btn(reopened,'저장').click();
-  await status(reopened,/저장 완료/);
+  await reopened.locator('.calendar').waitFor();
   await reopened.reload();
   await reopened.getByText('가상 강제 종료 복구 본문 🌙',{exact:true}).first().waitFor();
   assert.equal(await reopened.getByRole('button',{name:/초안 복구/}).count(),0);
@@ -2155,11 +2155,11 @@ test('v1.0 여덟 출시 계열 백업 구조, 취소·복원 경쟁과 악성 �
     let rejected=false;
     try{await replaceData(db,before,before);}catch{rejected=true;}
     const after=await readAll(db);db.close();
-    return {formats,rejected,retained:after.entries[0].id,appVersion:current.appVersion,raw:JSON.stringify(current),source:previous.includes('1.0.0')};
+    return {formats,rejected,retained:after.entries[0].id,appVersion:current.appVersion,raw:JSON.stringify(current),source:previous.includes('1.1.0')};
   });
   assert.deepEqual(result.formats,[1,1,2,2,3,3,4]);
   assert.ok(result.rejected&&result.source);
-  assert.equal(result.appVersion,'1.0.0');
+  assert.equal(result.appVersion,'1.1.0');
   assert.equal(result.retained,'local-only');
   await tab(p,'settings');
   await restore(p,result.raw);
@@ -2169,4 +2169,140 @@ test('v1.0 여덟 출시 계열 백업 구조, 취소·복원 경쟁과 악성 �
   await p.getByText(/synthetic-marker/).first().waitFor();
   assert.equal(await p.locator('img[src*="synthetic-marker"]').count(),0);
   assert.ok(traffic.every(row=>row.url.startsWith(base)&&row.method==='GET'&&!row.data&&!row.url.includes('synthetic-marker')));
+}));
+
+async function livingFixture(p){
+  await p.clock.setFixedTime(new Date('2026-12-05T04:00:00Z'));
+  await p.evaluate(async()=>{
+    const {openDiary,readAll,replaceData}=await import('./js/database.js');
+    const db=await openDiary(),data=await readAll(db);
+    const time='2026-12-01T02:00:00Z';
+    data.entries=[{id:'living-entry',date:'2026-12-05',title:'가상 별',content:'테스트 기록',mood:'full',categoryId:null,tags:[],createdAt:time,updatedAt:time}];
+    data.countdowns=[{id:'living-goal',title:'가상 행성',mode:'countdown',repeat:'none',startDate:'2026-12-01',targetDate:'2026-12-21',
+      featured:true,planet:'gold',memo:'',order:0,createdAt:time,updatedAt:time,completedAt:null,completedDate:null}];
+    data.wishes=['가상 별똥별','두 번째 소원','완료된 가상 소원'].map((title,i)=>({id:'living-wish-'+i,title,date:'2026-12-01',
+      status:i===2?'achieved':'active',achievedDate:i===2?'2026-12-04':null,targetDate:'2026-12-25',countdownId:'living-goal',content:'',reflection:'',createdAt:time,updatedAt:time}));
+    await replaceData(db,data);db.close();
+  });
+  await p.reload();
+  await p.locator('.galaxy-static').waitFor();
+}
+test('v1.1 행성 이동·터치·일시 정지, 고정 진행률, 정적 Canvas 및 반짝임',()=>scenario(async(p,context)=>{
+  await context.addInitScript(()=>{
+    const draw=CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage=function(...args){
+      if(this.canvas.classList.contains('galaxy-static'))window.staticPaints=(window.staticPaints||0)+1;
+      return draw.apply(this,args);
+    };
+  });
+  await livingFixture(p);
+  const layer=p.locator('.celestial-layer');
+  await p.waitForFunction(()=>document.querySelector('.celestial-layer')?.dataset.motionRunning==='true');
+  assert.equal(await layer.getAttribute('data-motion-mode'),'living');
+  const planet=btn(p,'행성 가상 행성');
+  const start=await planet.evaluate(e=>e.style.translate);
+  const initial=await p.evaluate(()=>window.staticPaints);
+  await p.waitForFunction(()=>document.querySelector('.orbit-track'));
+  await p.waitForFunction(start=>document.querySelector('.celestial-object.planet').style.translate!==start,start);
+  await planet.click({force:true});
+  await p.locator('dialog').getByText('D-16 · 20%',{exact:true}).waitFor();
+  await p.waitForFunction(()=>document.querySelector('.celestial-layer').dataset.motionRunning==='false');
+  const paused=await planet.evaluate(e=>e.style.translate);
+  await p.waitForTimeout(120);
+  assert.equal(await planet.evaluate(e=>e.style.translate),paused);
+  assert.equal(await p.evaluate(()=>window.staticPaints),initial);
+  assert.equal(await p.locator('.galaxy-sparkles i').count(),1);
+  assert.equal(await p.locator('.galaxy-sparkles i').getAttribute('data-date'),'2026-12-05');
+  await dialogAction(p,'닫기');
+  await p.waitForFunction(paused=>document.querySelector('.celestial-object.planet').style.translate!==paused,paused);
+  await p.evaluate(()=>scrollTo(0,document.body.scrollHeight));
+  await p.waitForFunction(()=>document.querySelector('.celestial-layer').dataset.motionRunning==='false');
+  await p.evaluate(()=>scrollTo(0,0));
+  await p.waitForFunction(()=>document.querySelector('.celestial-layer').dataset.motionRunning==='true');
+  await p.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(await layer.getAttribute('data-motion-running'),'false');
+  await p.evaluate(()=>{
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await p.waitForFunction(()=>document.querySelector('.celestial-layer').dataset.motionRunning==='true');
+  await openGalaxy(p);
+  const scene=p.locator('.celestial-stage > .celestial-layer');
+  await btn(p,'확대').click();
+  await p.waitForFunction(()=>document.querySelector('.celestial-stage > .celestial-layer')?.style.transform.includes('scale(1.35)'));
+  assert.equal(await scene.count(),1);
+  await tab(p,'records');
+  assert.equal(await layer.count(),0);
+  await tab(p,'calendar');
+  assert.equal(await layer.count(),1);
+}));
+test('v1.1 가상 시간으로 별똥별 이동·중복 방지·터치와 생동 모드',()=>scenario(async p=>{
+  await livingFixture(p);
+  await tab(p,'settings');
+  await p.locator('#universeMotion').selectOption('vivid');
+  await tab(p,'calendar');
+  await p.clock.install({time:new Date('2026-12-05T04:00:00Z')});
+  await p.clock.runFor(15500);
+  const layer=p.locator('.celestial-layer');
+  assert.equal(await layer.getAttribute('data-motion-mode'),'vivid');
+  assert.equal(await layer.locator('.wish').count(),2);
+  // Run frames until exactly one or two of the existing buttons enter flight.
+  for(let i=0;i<38&&!(await layer.locator('.in-flight').count());i++)await p.clock.runFor(350);
+  assert.ok([1,2].includes(await layer.locator('.in-flight').count()));
+  assert.equal(await layer.locator('.wish[data-object-id="living-wish-0"]').count(),1);
+  const flying=layer.locator('.in-flight').first();
+  await flying.evaluate(node=>node.click());
+  await p.locator('dialog').getByText('연결된 D-day · 가상 행성').waitFor();
+  assert.equal(await layer.getAttribute('data-motion-running'),'false');
+  await p.locator('dialog').getByRole('button',{name:'닫기',exact:true}).evaluate(node=>node.click());
+}));
+test('v1.1 정적·절전·시스템 모션 감소, 모드 백업 및 오프라인 유지',()=>scenario(async(p,context)=>{
+  await livingFixture(p);
+  await tab(p,'settings');
+  await p.locator('#universeMotion').selectOption('static');
+  await tab(p,'calendar');
+  assert.equal(await p.locator('.celestial-layer').getAttribute('data-motion-running'),'false');
+  await tab(p,'settings');
+  await p.locator('#universeMotion').selectOption('eco');
+  const backup=await downloadFile(p,'전체 JSON 백업');
+  assert.equal(JSON.parse(backup.content).settings.universeMotion,'eco');
+  await p.locator('#universeMotion').selectOption('static');
+  await restore(p,backup.content);
+  await dialogAction(p,'복원');
+  await p.getByText('백업을 복원했어요.').waitFor();
+  await tab(p,'calendar');
+  await p.waitForFunction(()=>document.querySelector('.galaxy-sparkles').dataset.twinkle==='off');
+  assert.equal(await p.locator('.celestial-layer').getAttribute('data-motion-mode'),'eco');
+  await p.emulateMedia({reducedMotion:'reduce'});
+  await p.waitForFunction(()=>document.querySelector('.celestial-layer').dataset.motionRunning==='false');
+  await p.emulateMedia({reducedMotion:'no-preference'});
+  await ready(p);await context.setOffline(true);await p.reload();
+  await p.waitForFunction(()=>document.querySelector('.celestial-layer').dataset.motionRunning==='true');
+  await tab(p,'settings');
+  await p.locator('#galaxyMotion').selectOption('off');
+  await tab(p,'calendar');
+  assert.equal(await p.locator('.celestial-layer').getAttribute('data-motion-mode'),'static');
+}));
+test('v1.1 오프라인 수동 저장 최신 입력·중복 방지와 기록 화면 및 뒤로 가기',()=>scenario(async(p,context)=>{
+  await ready(p);await context.setOffline(true);
+  await tab(p,'records');
+  await btn(p,'일기 쓰기').click();
+  const content=p.locator('#entry-content');
+  await content.fill('첫 자동 저장');
+  await status(p,/저장 완료/);
+  assert.equal(await content.inputValue(),'첫 자동 저장');
+  await content.fill('마지막 수동 저장');
+  await p.locator('#entry-tag').fill('막 입력한 태그');
+  await btn(p,'저장').evaluate(button=>{button.click();button.click();});
+  await p.locator('.records-view .card').waitFor();
+  assert.equal(await content.count(),0);
+  const [entry]=await databaseEntries(p);
+  assert.equal(entry.content,'마지막 수동 저장');
+  assert.deepEqual(entry.tags,['막 입력한 태그']);
+  await p.goBack();
+  await p.locator('.calendar').waitFor();
+  assert.equal(await content.count(),0);
 }));

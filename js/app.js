@@ -179,11 +179,32 @@ const app = {
   },
   openEditor(date,recovery=null) {
     if (this.editor) return;
+    if(this.saveFeedback?.parentNode===notice){
+      this.saveFeedback.remove();
+      notice.hidden=!notice.childElementCount;
+    }
     this.updateRoute();
     this.editor = makeEditor(this,date,recovery);
     this.updateRoute(true);
     this.render();
     this.focusMain();
+  },
+  finishEditor(node,date,existing,sequence) {
+    if(this.editor?.node===node&&this.historySequence===sequence) {
+      document.activeElement?.blur();
+      this.editor=null;
+      this.returnDate=date;
+      this.updateRoute();
+      history.back();
+    }
+    const message=existing?'기록이 저장되었습니다.':'별이 기록되었습니다.';
+    this.notify(message,'save-feedback');
+    const feedback=this.saveFeedback=notice.firstElementChild;
+    setTimeout(()=>{
+      if(feedback.parentNode!==notice)return;
+      feedback.remove();
+      notice.hidden=!notice.childElementCount;
+    },1800);
   },
   leaveEditor(date,message) {
     this.editor = null;
@@ -248,7 +269,7 @@ const app = {
   },
   async navigate(tab) {
     const editor = this.editor;
-    if (editor && !await editor.close()) return;
+    if (editor && (!await editor.close()||this.editor!==editor)) return;
     if (editor) this.setCalendar(editor.date());
     if(!editor)this.updateRoute();
     const push=!editor&&(this.tab!==tab||!!this.universe||tab==='orbit'&&!!this.orbitRoute.id||tab==='recap'&&!!(this.recapRoute||this.memoryId));

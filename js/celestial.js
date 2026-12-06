@@ -120,8 +120,12 @@ export function celestialLayer(app,objects,{preview=false,datesAt,onDate}={}){
   const hidden=new Set(app.prefs.celestialHidden);
   const points=celestialLayout(objects);
   const overlay=el('div',{class:'celestial-layer','aria-hidden':preview?'true':null});
-  if(!hidden.has('links'))overlay.append(svg('svg',{class:'celestial-links',viewBox:'0 0 100 100',preserveAspectRatio:'none','aria-hidden':'true'},
-    ...points.filter(row=>row.related).map(({x,y,related})=>svg('path',{d:'M'+x+' '+y+' Q50 '+((y+related.y)/2)+' '+related.x+' '+related.y,fill:'none',stroke:'#a7b8e8','stroke-width':'.25',opacity:'.34','stroke-dasharray':'1 1'}))));
+  overlay.append(svg('svg',{class:'celestial-links',viewBox:'0 0 100 100',preserveAspectRatio:'none','aria-hidden':'true'},
+    ...points.filter(row=>row.related&&!hidden.has('links')).map(({id,x,y,related})=>{
+      const path='M'+x+' '+y+' Q50 '+((y+related.y)/2)+' '+related.x+' '+related.y;
+      return svg('path',{d:path,'data-path':path,'data-linked-wish':id,'data-linked-planet':related.id,'data-x':x,'data-y':y,
+        fill:'none',stroke:'#a7b8e8','stroke-width':'.25',opacity:'.34','stroke-dasharray':'1 1'});
+    })));
   for(const object of points) {
     const {id,type,item,x,y,done}=object;
     const icon=type==='planet'?planetArt(object,!hidden.has('orbits')):meteorArt();
@@ -130,15 +134,33 @@ export function celestialLayer(app,objects,{preview=false,datesAt,onDate}={}){
       type==='wish'&&done?el('span',{class:'celestial-number'},item.achievedDate.slice(5)):null;
     const selectObject=event=>{
       const nearby=event.detail>0?datesAt?.(event.clientX,event.clientY)??[]:[];
-      if(!nearby.length){void objectPreview(app,object);return;}
+      const show=async()=>{
+        node.classList.add('is-selected');
+        try{await objectPreview(app,object);}
+        finally{node.classList.remove('is-selected');}
+      };
+      if(!nearby.length){void show();return;}
       void app.prompt('겹친 천체 선택',[
-        button(item.title,async()=>{await closeDialog();void objectPreview(app,object);}),
+        button(item.title,async()=>{await closeDialog();void show();}),
         ...nearby.map(date=>button(formatDate(date),async()=>{await closeDialog();onDate(date);}))
       ],'취소',()=>true,{cancel:false});
     };
     const node=preview?el('span',{},icon,label,name):button([icon,label,name],selectObject,
       {'aria-label':(type==='planet'?'행성 ':'별똥별 ')+item.title});
     node.className='celestial-object '+type+(done?' is-completed':'')+(item.featured?' is-featured':'');
+    if(!preview){
+      node.addEventListener('pointerdown',event=>{
+        if(event.button!==0)return;
+        const stage=overlay.parentElement;
+        if(!stage)return;
+        stage.dataset.gesturing='true';
+        node.setPointerCapture(event.pointerId);
+      });
+      for(const name of ['pointerup','pointercancel','lostpointercapture'])node.addEventListener(name,()=>{
+        if(overlay.parentElement)delete overlay.parentElement.dataset.gesturing;
+      });
+    }
+    node.dataset.objectId=id;
     node.style.left=x+'%';node.style.top=y+'%';
     const effect=app.celestialEffects?.get(type+':'+id);
     if(!preview&&effect){

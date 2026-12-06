@@ -1,3 +1,4 @@
+import {motionSeed,startUniverseMotion} from './living-universe.js';
 import {celestialLayer,celestialList,celestialSettings,monthObjects} from './celestial.js';
 import {button,dateFromKey,dateObject,el,formatDate,localDate,monthLength,MOODS,select} from './utils.js';
 import {galaxyArt,galaxyDates,galaxyModel,monthKey,MOOD_COLORS,starState} from './galaxy.js';
@@ -47,6 +48,23 @@ function createScene(app,entries,detailed,onPick) {
     'aria-label':detailed?'날짜별 별이 있는 은하. 아래 날짜 선택으로도 탐색할 수 있어요.':null,
     'aria-hidden':detailed?null:'true'});
   const ctx=canvas.getContext('2d');
+  const art=el('canvas',{class:'galaxy-static','aria-hidden':'true'});
+  const artContext=art.getContext('2d');
+  const sparkle=el('div',{class:'galaxy-sparkles','aria-hidden':'true'});
+  const starsToTwinkle=stars.filter(star=>entries.has(star.date)).map(star=>{
+    const dot=el('i',{'data-date':star.date});
+    dot.style.setProperty('--star-tone',starState(entries.get(star.date),star.date,today).color);
+    dot.style.setProperty('--star-period',(4+4*motionSeed(star.date))+'s');
+    dot.style.setProperty('--star-delay',(-8*motionSeed('delay:'+star.date))+'s');
+    sparkle.append(dot);
+    return {star,dot};
+  });
+  let layer,stage,artKey;
+  function attach(container,objects) {
+    layer=objects;
+    stage=container;
+    startUniverseMotion(app,layer,sparkle);
+  }
   const later=matchMedia('(prefers-reduced-motion: reduce)').matches;
   const animated=app.prefs.galaxyMotion&&!later;
   const activeDate=stars.some(star=>app.starEffects.has(star.date));
@@ -84,9 +102,22 @@ function createScene(app,entries,detailed,onPick) {
     const size=(detailed?Math.min(width,height):Math.min(width,height*1.17))*zoom;
     const center=project({x:0.5,y:0.5});
     const glow=app.prefs.galaxyIntensity;
-    const image=galaxyArt(year,month,quality,{backgroundStars:app.prefs.backgroundStars,nebula:app.prefs.nebula,
-      glow:app.prefs.galaxyGlow?glow:'soft'});
-    ctx.drawImage(image,center.x-size/2,center.y-size/2,size,size);
+    const nextArtKey=[w,h,width,height,size,center.x,center.y,quality].join('/');
+    if(nextArtKey!==artKey){
+      artKey=nextArtKey;
+      if(art.width!==w)art.width=w;
+      if(art.height!==h)art.height=h;
+      artContext.setTransform(w/width,0,0,h/height,0,0);
+      artContext.clearRect(0,0,width,height);
+      const image=galaxyArt(year,month,quality,{backgroundStars:app.prefs.backgroundStars,nebula:app.prefs.nebula,
+        glow:app.prefs.galaxyGlow?glow:'soft'});
+      artContext.drawImage(image,center.x-size/2,center.y-size/2,size,size);
+      if(layer)layer.style.transform='translate('+panX+'px,'+panY+'px) scale('+zoom+')';
+      for(const {star,dot} of starsToTwinkle){
+        const point=project(star);
+        dot.style.left=point.x+'px';dot.style.top=point.y+'px';
+      }
+    }
     if(start===undefined) start=now;
     const elapsed=animated&&activeDate ? Math.min(1,(now-start)/760) : 1;
     for(const star of stars) {
@@ -209,6 +240,7 @@ function createScene(app,entries,detailed,onPick) {
       else dragged=true;
       pointers.set(event.pointerId,{...p,startX:p.x,startY:p.y});
       canvas.setPointerCapture(event.pointerId);
+      if(stage)stage.dataset.gesturing='true';
     });
     canvas.addEventListener('pointermove',event=>{
       const old=pointers.get(event.pointerId);
@@ -230,7 +262,9 @@ function createScene(app,entries,detailed,onPick) {
       schedule();
     });
     const finish=(event,canceled)=>{
-      if(!pointers.delete(event.pointerId)||pointers.size||dragged||canceled) return;
+      if(!pointers.delete(event.pointerId)||pointers.size)return;
+      if(stage)delete stage.dataset.gesturing;
+      if(dragged||canceled)return;
       const tap=position(event);
       let closest, distance=22;
       for(const star of stars) {
@@ -244,7 +278,7 @@ function createScene(app,entries,detailed,onPick) {
     canvas.addEventListener('pointercancel',event=>finish(event,true));
     canvas.addEventListener('lostpointercapture',event=>finish(event,true));
   }
-  return {canvas,datesAt(clientX,clientY) {
+  return {canvas,art,sparkle,attach,datesAt(clientX,clientY) {
     const target=position({clientX,clientY});
     return stars.map(star=>({date:star.date,point:project(star)}))
       .filter(({point})=>Math.hypot(point.x-target.x,point.y-target.y)<=22).map(({date})=>date);
@@ -273,13 +307,16 @@ export function renderGalaxyHome(app) {
   const entries=monthEntries(app);
   const scene=createScene(app,entries,false);
   const objects=monthObjects(app.data,app.prefs,app.calendar.year,app.calendar.month);
+  const layer=celestialLayer(app,objects);
+  const stage=el('div',{class:'celestial-stage'},button([scene.art,scene.canvas,scene.sparkle,el('span',{class:'galaxy-enter'},'은하 탐색 ↗')],()=>app.openUniverse('galaxy'),
+    {class:'galaxy-surface galaxy-preview','aria-label':'은하 탐색'}),layer);
+  scene.attach(stage,layer);
   return el('section',{class:'galaxy-panel home-galaxy stack'},
     el('div',{class:'row between sky-index'},
       el('span',{class:'eyebrow'},galaxyModel(app.calendar.year,app.calendar.month).form),
       button('연간 우주',()=>app.openUniverse('year'),{class:'sky-link'})),
     monthControls(app),
-    el('div',{class:'celestial-stage'},button([scene.canvas,el('span',{class:'galaxy-enter'},'은하 탐색 ↗')],()=>app.openUniverse('galaxy'),
-      {class:'galaxy-surface galaxy-preview','aria-label':'은하 탐색'}),celestialLayer(app,objects)),
+    stage,
     celestialSummary(app,objects),
     el('div',{class:'galaxy-tally'},stats(app,entries),
       button('현재 달',()=>{app.setCalendar(localDate());app.updateRoute();app.render();},{class:'sky-link'})));
@@ -319,11 +356,14 @@ export function renderGalaxyDetail(app) {
   }
   pick(app.calendar.selected);
   const today=localDate();
+  const layer=celestialLayer(app,objects,{datesAt:scene.datesAt,onDate:date=>pick(date,true,true)});
+  const stage=el('div',{class:'galaxy-surface celestial-stage'},scene.art,scene.canvas,scene.sparkle,layer);
+  scene.attach(stage,layer);
   return el('div',{class:'stack galaxy-detail'},
     el('section',{class:'panel galaxy-panel stack'},
       el('div',{class:'row between'},button('돌아가기',()=>app.back()),el('small',{},model.form)),
       monthControls(app),
-      el('div',{class:'galaxy-surface celestial-stage'},scene.canvas,celestialLayer(app,objects,{datesAt:scene.datesAt,onDate:date=>pick(date,true,true)})),
+      stage,
       celestialSummary(app,objects),
       celestialSettings(app,hidden=>{app.setPrefs({...app.prefs,celestialHidden:hidden});const y=scrollY;app.render();scrollTo(0,y);app.main.querySelector('.celestial-filters').open=true;}),
       el('div',{class:'row galaxy-navigation'},

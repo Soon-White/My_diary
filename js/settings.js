@@ -1,3 +1,4 @@
+import {MOTION_MODES} from './living-universe.js';
 import {pendingDrafts,writeDraft} from './drafts.js';
 import {celestialSettings} from './celestial.js';
 import {homeLayout,themePreview} from './cosmic-controls.js';
@@ -184,7 +185,8 @@ export function renderSettings(app) {
       }))),
       el('p',{class:'diary-text',id:'font-preview'},'오늘의 이야기를 별 하나로 남겨요.')),
     el('section',{class:'panel stack'},el('h2',{},'우주 및 은하'),
-      toggle('galaxyMotion','은하 애니메이션'),toggle('galaxyGlow','별 발광 효과'),
+      toggle('galaxyMotion','은하 애니메이션'),
+      field('우주 애니메이션',select(MOTION_MODES,app.prefs.universeMotion,universeMotion=>update({universeMotion}),{id:'universeMotion'})),toggle('galaxyGlow','별 발광 효과'),
       field('은하 렌더링 품질',select([['auto','자동'],['low','낮음'],['medium','보통'],['high','높음']],app.prefs.galaxyQuality,
         galaxyQuality=>update({galaxyQuality}),{id:'galaxyQuality'})),
       toggle('galaxyLegend','별 색상 범례 표시'),

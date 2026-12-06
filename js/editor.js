@@ -7,6 +7,7 @@ import {button,el,entryTitle,field,fold,moodFor,MOODS,select,tagsFrom,validDate}
 
 export function makeEditor(app,date,recovery=null) {
   let saved = app.data.entries.find(e => e.date === date);
+  const wasExisting=!!saved;
   const draftKey=recovery?.key??crypto.randomUUID();
   let draft = recovery?.draft ?? (saved ? {...saved,tags:[...saved.tags]} : {
     id:crypto.randomUUID(),date,title:'',content:'',mood:null,categoryId:null,tags:[],createdAt:null,updatedAt:null
@@ -181,12 +182,24 @@ export function makeEditor(app,date,recovery=null) {
       failed('일기를 삭제하지 못했어요. 다른 탭의 변경 사항을 확인해 주세요.');
     } finally { deleting = false; }
   }
-  async function close() {
-    if (closing || deleting) return false;
-    closing = true;
-    try { return await flush(); }
-    finally { closing = false; }
+  let closeTask;
+  function close() {
+    if (deleting) return Promise.resolve(false);
+    if(closeTask)return closeTask;
+    closing=true;
+    closeTask=flush().finally(()=>{closing=false;closeTask=null;});
+    return closeTask;
   }
+  const saveButton=button('저장',async()=>{
+    if(saveButton.disabled||deleting)return;
+    saveButton.disabled=true;
+    const sequence=app.historySequence;
+    try {
+      if(!await close())return;
+      if(!saved){failed('기록할 내용을 입력해 주세요.');return;}
+      app.finishEditor(node,saved.date,wasExisting,sequence);
+    } finally {if(node.isConnected)saveButton.disabled=false;}
+  },{class:'primary'});
   dateInput.addEventListener('input',() => {change({date:dateInput.value});if(validDate(draft.date))updateMetadata();});
   title.addEventListener('input',() => change({title:title.value}));
   content.addEventListener('input',() => { change({content:content.value}); updateCount(); });
@@ -210,7 +223,7 @@ export function makeEditor(app,date,recovery=null) {
       el('div',{class:'entry-date-line'},field('날짜',dateInput)),
       field('제목',title),field('본문',content),
       el('div',{class:'row between editor-status'},el('small',{},status),el('small',{},count),el('small',{},stamp)),
-      el('div',{class:'actions editor-save'},button('저장',() => flush(),{class:'primary'})),
+      el('div',{class:'actions editor-save'},saveButton),
       el('div',{class:'stack editor-extras'},
         el('div',{class:'panel stack'},el('h3',{},'기분'),moods),
         el('details',{class:'panel editor-organization',open:true},el('summary',{},'카테고리 및 태그'),

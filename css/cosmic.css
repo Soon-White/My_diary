@@ -281,3 +281,31 @@ dialog.celestial-sheet{margin:auto auto max(8px,env(safe-area-inset-bottom));wid
 }
 
 @media(prefers-reduced-motion:reduce){.celestial-spark{animation:none}}
+
+/* Moving objects remain independent of both galaxy canvases. */
+.celestial-stage {overflow:clip}
+.galaxy-static,.galaxy-sparkles {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.galaxy-canvas {position:relative}
+.galaxy-sparkles {overflow:hidden}
+.galaxy-sparkles i {
+  position:absolute;width:6px;height:6px;border-radius:50%;background:var(--star-tone);
+  opacity:0;transform:translate(-50%,-50%) scale(.8);
+}
+.galaxy-sparkles:is([data-twinkle=living],[data-twinkle=vivid]) i {
+  animation:star-twinkle var(--star-period) ease-in-out var(--star-delay) infinite;
+}
+.galaxy-sparkles[data-paused=true] i {animation-play-state:paused!important}
+.galaxy-sparkles[data-twinkle=vivid] {--twinkle-alpha:.27}
+@keyframes star-twinkle {
+  0%,100% {opacity:0;transform:translate(-50%,-50%) scale(.8)}
+  50% {opacity:var(--twinkle-alpha,.17);transform:translate(-50%,-50%) scale(1.06)}
+}
+.orbit-track {fill:none;stroke:#a7b8e8;stroke-width:.22;opacity:.27;stroke-dasharray:1 1.4}
+.celestial-object.in-flight .celestial-meteor {transform:rotate(var(--meteor-angle,0deg))}
+.celestial-object:is(:focus-visible,.is-selected) {outline:2px solid var(--gold)}
+@media (prefers-reduced-motion:reduce) {.galaxy-sparkles i {animation:none!important}}
+.celestial-layer[data-motion-mode=eco] .in-flight .celestial-meteor :is(path:nth-child(2),circle) {display:none}
+.celestial-object.returned {animation:flight-return 360ms ease-out}
+@keyframes flight-return {from {opacity:.18} to {opacity:1}}
+[data-motion=on] .save-feedback {animation:save-feedback 1800ms linear both}
+@keyframes save-feedback {0%,86% {opacity:1} 100% {opacity:0}}

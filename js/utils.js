@@ -1,4 +1,4 @@
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 export const MOODS = [
   ['full', '🌕', '보름달', '매우 좋음'],
   ['waxing', '🌓', '상현달', '좋음'],
@@ -6,7 +6,7 @@ export const MOODS = [
   ['crescent', '🌙', '초승달', '좋지 않음'],
   ['new', '🌑', '삭', '매우 좋지 않음']
 ];
-export const DEFAULT_PREFS = {theme:'dark', size:16, galaxyMotion:true, galaxyGlow:true, galaxyQuality:'auto', galaxyLegend:true, homeCountdown:true, homeWishes:true, observatoryHidden:[], homeMemory:true, memoryTitle:true, memoryExcerpt:true, memoryMood:true, recapMotion:true, cosmicPreset:'deep', homeMoon:true, homeOrder:['moon','countdown','memory','calendar','preview','wish'], galaxyIntensity:'normal', backgroundStars:true, nebula:true, bodyLeading:'normal', recordView:'card', quickWrite:'inline', revisionLimit:20, backupInterval:30, celestialHidden:['completed','achieved','archived']};
+export const DEFAULT_PREFS = {theme:'dark', size:16, galaxyMotion:true, universeMotion:'living', galaxyGlow:true, galaxyQuality:'auto', galaxyLegend:true, homeCountdown:true, homeWishes:true, observatoryHidden:[], homeMemory:true, memoryTitle:true, memoryExcerpt:true, memoryMood:true, recapMotion:true, cosmicPreset:'deep', homeMoon:true, homeOrder:['moon','countdown','memory','calendar','preview','wish'], galaxyIntensity:'normal', backgroundStars:true, nebula:true, bodyLeading:'normal', recordView:'card', quickWrite:'inline', revisionLimit:20, backupInterval:30, celestialHidden:['completed','achieved','archived']};
 export const byId = id => document.getElementById(id);
 export const pad = n => String(n).padStart(2, '0');
 export const localDate = (date = new Date()) =>
@@ -57,6 +57,7 @@ export function prefsValid(prefs) {
   return prefs && ['dark','light','system'].includes(prefs.theme) && [14,16,18,20,22].includes(prefs.size) &&
     ['galaxyMotion','galaxyGlow','galaxyLegend','homeCountdown','homeWishes','homeMemory','memoryTitle','memoryExcerpt','memoryMood','recapMotion','homeMoon','backgroundStars','nebula'].every(key=>prefs[key]===undefined||typeof prefs[key]==='boolean') &&
     (prefs.observatoryHidden===undefined||Array.isArray(prefs.observatoryHidden)&&prefs.observatoryHidden.every(key=>typeof key==='string')) &&
+    (prefs.universeMotion===undefined||['static','eco','living','vivid'].includes(prefs.universeMotion)) &&
     (prefs.galaxyQuality===undefined||['auto','low','medium','high'].includes(prefs.galaxyQuality)) &&
     (prefs.cosmicPreset===undefined||['deep','nebula','blue','gold','garden'].includes(prefs.cosmicPreset)) &&
     (prefs.galaxyIntensity===undefined||['soft','normal','strong'].includes(prefs.galaxyIntensity)) &&
