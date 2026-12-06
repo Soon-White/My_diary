@@ -201,3 +201,4 @@ export function galaxyArt(year,month,quality,options={}) {
   return cached;
 }
 export function galaxyCacheUsage() {return {items:art.size,bytes:cacheBytes};}
+export function clearGalaxyCache() {art.clear();cacheBytes=0;}

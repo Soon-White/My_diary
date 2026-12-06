@@ -288,7 +288,7 @@ test('JSON 다운로드와 교체 복원, 환경설정 복구',() => scenario(as
   await p.locator('#font-size').selectOption('18');
   const backup = await downloadFile(p,'전체 JSON 백업');
   assert.match(backup.name,/^star-diary-backup-\d{4}-\d{2}-\d{2}\.json$/);
-  assert.equal(JSON.parse(backup.content).formatVersion,3);
+  assert.equal(JSON.parse(backup.content).formatVersion,4);
   await p.locator('#font-size').selectOption('14');
   await restore(p,backup.content);
   await p.getByLabel('복원 방식').selectOption('replace');
@@ -304,6 +304,7 @@ test('백업 충돌 표시, 기존 유지와 백업 적용',() => scenario(async
   await tab(p,'settings');
   const backup = JSON.parse((await downloadFile(p,'전체 JSON 백업')).content);
   backup.entries[0].content = '백업 본문';
+  backup.formatVersion=3;
   await restore(p,JSON.stringify(backup));
   await p.getByText('백업 일기 1개 · 같은 날짜 1개').waitFor();
   await dialogAction(p,'복원');
@@ -1090,10 +1091,11 @@ test('새 데이터 JSON 백업·교체·병합의 충돌 재매핑과 구형 �
   await newWish(p,'원본 소원',{link:'원본 궤도'});
   await tab(p,'settings');
   const file=JSON.parse((await downloadFile(p,'전체 JSON 백업')).content);
-  assert.equal(file.formatVersion,3);
+  assert.equal(file.formatVersion,4);
   assert.ok(file.countdowns[0].featured);
   assert.equal(file.wishes[0].countdownId,file.countdowns[0].id);
   const conflict=structuredClone(file);
+  conflict.formatVersion=3;
   conflict.countdowns[0].title='다른 내용의 궤도';
   conflict.wishes[0].title='다른 내용의 소원';
   async function importFile(backup,mode) {
@@ -1118,6 +1120,7 @@ test('새 데이터 JSON 백업·교체·병합의 충돌 재매핑과 구형 �
   await p.getByRole('alert').getByText('백업의 D-day 또는 소원 정보가 올바르지 않습니다.').waitFor();
   assert.equal((await orbitData(p)).countdowns.length,2);
   const orphan=structuredClone(file);
+  orphan.formatVersion=3;
   orphan.countdowns=[];
   await importFile(orphan,'replace');
   data=await orbitData(p);
@@ -1769,10 +1772,11 @@ test('형식 3 제외 목록의 병합 ID 재매핑과 형식 2 복원',()=>scen
   await recapFixture(p,recapEntries,{memoryExclusions:[{id:'2026-12-01'}]});
   await tab(p,'settings');
   const backup=JSON.parse((await downloadFile(p,'전체 JSON 백업')).content);
-  assert.equal(backup.formatVersion,3);
+  assert.equal(backup.formatVersion,4);
   assert.deepEqual(backup.memoryExclusions,[{id:'2026-12-01'}]);
   assert.equal(backup.memoryHistory[0]?.id,'2025-12-05');
   const incoming=structuredClone(backup);
+  incoming.formatVersion=3;
   incoming.entries=[{...backup.entries.find(entry=>entry.id==='2026-12-01'),date:'2026-11-13',title:'ID 충돌 일기'}];
   await restore(p,JSON.stringify(incoming));
   await dialogAction(p,'복원');
@@ -1905,4 +1909,170 @@ test('별 미리보기 하단 시트와 브라우저 뒤로 가기, 확대 수�
   await p.locator('.interactive').waitFor();
   await p.goBack();
   await p.locator('.home-galaxy').waitFor();
+}));
+
+test('v0.7 월별 천체 기준·진행 각도·밀도·연결과 기존 별 좌표',()=>scenario(async p=>{
+  const rows=await p.evaluate(async()=>{
+    const {monthObjects,celestialLayout,progressPoint}=await import('./js/celestial.js');
+    const {DEFAULT_PREFS}=await import('./js/utils.js');
+    const {galaxyDates}=await import('./js/galaxy.js');
+    const goal={id:'goal',featured:true,mode:'countdown',repeat:'none',startDate:'2026-11-20',targetDate:'2027-01-20'};
+    const data={countdowns:[goal,...[1,2,3,4].map(i=>({...goal,id:'extra'+i,featured:false}))],
+      wishes:[{id:'wish',status:'active',date:'2026-11-10',targetDate:'2027-01-05',countdownId:'goal'},
+        {id:'finished',status:'achieved',date:'2026-12-01',achievedDate:'2026-12-10'}]};
+    const prefs=DEFAULT_PREFS;
+    const before=JSON.stringify(galaxyDates(2026,12));
+    const current=monthObjects(data,prefs,2026,12,'2026-12-15');
+    const past=monthObjects(data,prefs,2026,11,'2026-12-15');
+    const future=monthObjects(data,prefs,2027,1,'2026-12-15');
+    const completed=monthObjects(data,{...prefs,celestialHidden:[]},2026,12,'2026-12-15');
+    const placed=celestialLayout(current);
+    return {counts:[current.planets.length,current.wishes.length,past.wishes.length,future.wishes.length,completed.wishes.length],
+      forecast:future.planets.every(row=>row.forecast),axes:[0,25,50,75,100].map(value=>progressPoint(value).map(Math.round)),
+      related:placed.find(row=>row.id==='wish').related.id,visible:placed.length,stable:before===JSON.stringify(galaxyDates(2026,12))};
+  });
+  assert.deepEqual(rows.counts,[5,1,1,1,2]);
+  assert.deepEqual(rows.axes,[[50,20],[80,50],[50,80],[20,50],[50,20]]);
+  assert.equal(rows.related,'goal');
+  assert.equal(rows.visible,4);
+  assert.ok(rows.forecast&&rows.stable);
+}));
+test('v0.7 휴지통 충돌 교체·복원과 수정 이력 보존·만료',()=>scenario(async p=>{
+  await note(p,'처음 본문');
+  await btn(p,'돌아가기').click();
+  await editing(p,'처음 본문');
+  await p.locator('#entry-content').fill('수정 본문');
+  await btn(p,'저장').click();
+  await status(p,/저장 완료/);
+  await btn(p,'수정 이력').click();
+  await p.locator('dialog details summary').first().click();
+  await p.locator('dialog').getByText('처음 본문',{exact:true}).waitFor();
+  await dialogAction(p,'닫기');
+  await btn(p,'일기 삭제').click();
+  await dialogAction(p,'삭제');
+  await note(p,'같은 날 새 일기');
+  await btn(p,'돌아가기').click();
+  await tab(p,'settings');
+  await btn(p,'휴지통').click();
+  await dialogAction(p,'복원');
+  await p.getByLabel('충돌 처리').selectOption('replace');
+  await dialogAction(p,'복원');
+  await p.waitForFunction(async()=>{
+    const {openDiary,readAll}=await import('./js/database.js');
+    const db=await openDiary();const data=await readAll(db);db.close();
+    return data.entries[0]?.content==='수정 본문'&&data.trash[0]?.entry.content==='같은 날 새 일기';
+  });
+  const result=await p.evaluate(async()=>{
+    const {openDiary,readAll,deleteEntry,cleanTrash}=await import('./js/database.js');
+    const db=await openDiary(),{entries,diaryRevisions}=await readAll(db);
+    await deleteEntry(db,entries[0],Date.now()-31*86400000);
+    await cleanTrash(db);
+    const data=await readAll(db);db.close();
+    return {prior:diaryRevisions[0]?.versions[0]?.content,after:data.diaryRevisions.length,trash:data.trash.length};
+  });
+  assert.deepEqual(result,{prior:'처음 본문',after:0,trash:1});
+}));
+test('v0.7 SHA-256 검증과 선택적 백업은 기존 데이터에 병합만 허용',()=>scenario(async p=>{
+  await note(p,'보호되는 한글 본문');
+  await btn(p,'돌아가기').click();
+  await tab(p,'settings');
+  const file=JSON.parse((await downloadFile(p,'전체 JSON 백업')).content);
+  assert.equal(file.formatVersion,4);
+  assert.match(file.integrity.digest,/^[a-f0-9]{64}$/);
+  file.entries[0].content='손상';
+  await restore(p,JSON.stringify(file));
+  await p.getByRole('alert').getByText(/체크섬이 일치하지 않아요/).waitFor();
+  await btn(p,'선택적 백업').click();
+  const [partial]=await Promise.all([p.waitForEvent('download'),dialogAction(p,'선택한 데이터 백업')]);
+  const raw=await fs.readFile(await partial.path(),'utf8');
+  assert.equal(JSON.parse(raw).scope,'partial');
+  await restore(p,raw);
+  await p.locator('dialog').getByText(/SHA-256 일치/).waitFor();
+  assert.deepEqual(await p.getByLabel('복원 방식').locator('option').allTextContents(),['기존 데이터와 병합']);
+  await dialogAction(p,'복원');
+  await p.getByText('백업을 복원했어요.').waitFor();
+}));
+test('v0.7 오프라인 한국어 일기책 미리보기·인쇄와 저장소 안내',()=>scenario(async(p,context)=>{
+  await note(p,'한글 줄바꿈\n긴 일기 '.repeat(260));
+  await btn(p,'돌아가기').click();
+  await ready(p);
+  await context.setOffline(true);
+  await tab(p,'settings');
+  await btn(p,'PDF 일기책 만들기').click();
+  await dialogAction(p,'일기책 미리보기');
+  await p.locator('.book-cover h1').getByText('별의 기록 일기책').waitFor();
+  assert.match(await p.locator('.book-body').innerText(),/한글 줄바꿈/);
+  await p.evaluate(()=>window.print=()=>{window.bookPrinted=true;});
+  await btn(p,'시스템 인쇄 · PDF 저장').click();
+  assert.ok(await p.evaluate(()=>window.bookPrinted));
+  await p.emulateMedia({media:'print'});
+  const pdf=await p.pdf({preferCSSPageSize:true,printBackground:true});
+  if(process.env.DIARY_PDF_PATH)await fs.writeFile(process.env.DIARY_PDF_PATH,pdf);
+  assert.match(pdf.toString('latin1'),/%PDF/);
+  assert.ok((pdf.toString('latin1').match(/\/Type \/Page\b/g)||[]).length>=3);
+  await p.emulateMedia({media:'screen'});
+  await dialogAction(p,'닫기');
+  await btn(p,'저장소 관리').click();
+  await p.locator('dialog').getByText(/브라우저 사용량/).waitFor();
+  await btn(p,'만료 항목·그래픽 정리').click();
+  await p.getByText('만료 휴지통과 재생성 가능한 은하 캐시를 정리했어요.').waitFor();
+}));
+
+test('v0.7 천체 레이어 미리보기·연결·상세 이동과 표시 설정',()=>scenario(async p=>{
+  await p.clock.setFixedTime(new Date('2026-12-05T04:00:00Z'));
+  await p.evaluate(async()=>{
+    const {openDiary,readAll,replaceData}=await import('./js/database.js');
+    const db=await openDiary(),data=await readAll(db);
+    data.countdowns=[{id:'linked',title:'연결된 가상 목표',mode:'countdown',repeat:'none',startDate:'2026-12-01',targetDate:'2026-12-15',featured:true,planet:'gold'}];
+    data.wishes=[{id:'cross',title:'연결된 가상 소원',date:'2026-12-02',targetDate:'2026-12-10',status:'active',countdownId:'linked'}];
+    await replaceData(db,data);db.close();
+  });
+  await p.reload();
+  await skyCount(p,0);
+  await p.locator('.celestial-links path').waitFor();
+  await btn(p,'행성 연결된 가상 목표').click();
+  await p.locator('dialog').getByText('연결된 소원 · 연결된 가상 소원').waitFor();
+  await dialogAction(p,'상세 보기');
+  await p.getByRole('heading',{name:'연결된 가상 목표',exact:true}).waitFor();
+  await p.goBack();
+  await btn(p,'별똥별 연결된 가상 소원').click();
+  await p.locator('dialog').getByText('연결된 D-day · 연결된 가상 목표').waitFor();
+  await dialogAction(p,'닫기');
+  await btn(p,'연간 우주').click();
+  await p.locator('.year-celestial').first().waitFor();
+  await tab(p,'settings');
+  await p.locator('.celestial-filters summary').click();
+  await p.getByLabel('D-day 행성',{exact:true}).uncheck();
+  await tab(p,'calendar');
+  await p.reload();
+  await btn(p,'별똥별 연결된 가상 소원').waitFor();
+  assert.equal(await btn(p,'행성 연결된 가상 목표').count(),0);
+}));
+
+test('v0.7 백업 알림 연기와 휴지통·이력·추억 제외의 체크섬 왕복',()=>scenario(async p=>{
+  const result=await p.evaluate(async()=>{
+    const {backupDue,stampBackup}=await import('./js/backup-center.js');
+    const {openDiary,readAll,saveEntry,deleteEntry,setMemoryExclusion,replaceData,restoreTrash}=await import('./js/database.js');
+    const {protectedBackup,readBackup}=await import('./js/backup-v4.js');
+    const {DEFAULT_PREFS}=await import('./js/utils.js');
+    const db=await openDiary(),today=Date.now();
+    const stamp=new Date(today-3600000).toISOString(),later=new Date(today).toISOString();
+    const first={id:'backup-archive',date:'2026-12-01',title:'가상 제목',content:'첫 문장',mood:null,categoryId:null,tags:[],createdAt:stamp,updatedAt:stamp};
+    const second={...first,content:'다음 문장',updatedAt:later};
+    await saveEntry(db,first,null,[]);
+    await saveEntry(db,second,stamp,[],5);
+    await setMemoryExclusion(db,first.id,true);
+    await deleteEntry(db,second,today);
+    const data=await readAll(db);
+    const checked=await readBackup(JSON.stringify(await protectedBackup(data,DEFAULT_PREFS,[])));
+    await replaceData(db,checked);
+    await restoreTrash(db,first.id);
+    const active=await readAll(db);db.close();
+    stampBackup({first:today-31*86400000,lastFull:null,dismissed:null});
+    const due=backupDue(DEFAULT_PREFS,today);
+    stampBackup({dismissed:today});
+    return {version:checked.formatVersion,count:checked.trash.length,entry:active.entries[0].content,initial:active.entries[0].createdAt===stamp,
+      excluded:active.memoryExclusions[0].id,prior:active.diaryRevisions[0].versions[0].content,due,deferred:!backupDue(DEFAULT_PREFS,today+86400000)};
+  });
+  assert.deepEqual(result,{version:4,count:1,entry:'다음 문장',initial:true,excluded:'backup-archive',prior:'첫 문장',due:true,deferred:true});
 }));

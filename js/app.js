@@ -1,4 +1,4 @@
-import {clearMemoryExclusions,openDiary,readAll,setMemoryExclusion} from './database.js';
+import {cleanTrash,clearMemoryExclusions,openDiary,readAll,setMemoryExclusion} from './database.js';
 import {renderGalaxyDetail,renderYear} from './universe.js';
 import {MOOD_COLORS} from './galaxy.js';
 import {renderCalendar} from './calendar.js';
@@ -28,7 +28,7 @@ function loadPrefs() {
   return {...DEFAULT_PREFS};
 }
 const app = {
-  main, sceneCleanups:[], starEffects:new Map(), universe:null, universeYear:null, yearScroll:0, tab:'calendar', calendar:{}, query:'', editor:null, data:null, installEvent:null, registration:null,
+  main, sceneCleanups:[], starEffects:new Map(),celestialEffects:new Map(), universe:null, universeYear:null, yearScroll:0, tab:'calendar', calendar:{}, query:'', editor:null, data:null, installEvent:null, registration:null,
   filters:{order:'desc',year:'',month:'',mood:'',category:'',tag:''},
   prefs:loadPrefs(),
   memory:createMemoryState(), recapRoute:null, memoryId:null,
@@ -56,7 +56,7 @@ const app = {
     root.dataset.motion=this.prefs.galaxyMotion?'on':'off';
     document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#050711' : '#F6F4EF';
   },
-  async refresh() { this.data = await readAll(this.db); },
+  async refresh() { this.data = await readAll(this.db,false); },
   categoryName(id) { return this.data.categories.find(c => c.id === id)?.name || '미분류'; },
   putEntry(entry,tags,isNew) {
     if (isNew) this.starEffects.set(entry.date,'add');
@@ -146,8 +146,10 @@ const app = {
   },
   openOrbit(menu,id=null) {
     if (this.tab==='orbit'&&this.orbitRoute.menu===menu&&this.orbitRoute.id===id) return;
+    this.updateRoute();
     this.tab='orbit';
     this.universe=null;
+    this.galaxySheet=false;
     this.orbitRoute={menu,id};
     this.updateRoute(true);
     this.render();
@@ -415,6 +417,7 @@ for (const tab of document.querySelectorAll('[data-tab]')) {
 
 try {
   app.db = await openDiary();
+  await cleanTrash(app.db).catch(()=>{});
   await app.refresh();
   app.render();
   registerOffline();

@@ -1,4 +1,4 @@
-export const VERSION = '0.6.0';
+export const VERSION = '0.7.0';
 export const MOODS = [
   ['full', '🌕', '보름달', '매우 좋음'],
   ['waxing', '🌓', '상현달', '좋음'],
@@ -6,7 +6,7 @@ export const MOODS = [
   ['crescent', '🌙', '초승달', '좋지 않음'],
   ['new', '🌑', '삭', '매우 좋지 않음']
 ];
-export const DEFAULT_PREFS = {theme:'dark', size:16, galaxyMotion:true, galaxyGlow:true, galaxyQuality:'auto', galaxyLegend:true, homeCountdown:true, homeWishes:true, observatoryHidden:[], homeMemory:true, memoryTitle:true, memoryExcerpt:true, memoryMood:true, recapMotion:true, cosmicPreset:'deep', homeMoon:true, homeOrder:['moon','countdown','memory','calendar','preview','wish'], galaxyIntensity:'normal', backgroundStars:true, nebula:true, bodyLeading:'normal', recordView:'card', quickWrite:'inline'};
+export const DEFAULT_PREFS = {theme:'dark', size:16, galaxyMotion:true, galaxyGlow:true, galaxyQuality:'auto', galaxyLegend:true, homeCountdown:true, homeWishes:true, observatoryHidden:[], homeMemory:true, memoryTitle:true, memoryExcerpt:true, memoryMood:true, recapMotion:true, cosmicPreset:'deep', homeMoon:true, homeOrder:['moon','countdown','memory','calendar','preview','wish'], galaxyIntensity:'normal', backgroundStars:true, nebula:true, bodyLeading:'normal', recordView:'card', quickWrite:'inline', revisionLimit:20, backupInterval:30, celestialHidden:['completed','achieved','archived']};
 export const byId = id => document.getElementById(id);
 export const pad = n => String(n).padStart(2, '0');
 export const localDate = (date = new Date()) =>
@@ -62,6 +62,9 @@ export function prefsValid(prefs) {
     (prefs.galaxyIntensity===undefined||['soft','normal','strong'].includes(prefs.galaxyIntensity)) &&
     (prefs.bodyLeading===undefined||['tight','normal','wide'].includes(prefs.bodyLeading)) &&
     (prefs.recordView===undefined||['list','card'].includes(prefs.recordView)) &&
+    (prefs.revisionLimit===undefined||[0,5,10,20,50].includes(prefs.revisionLimit)) &&
+    (prefs.backupInterval===undefined||[0,7,14,30,90].includes(prefs.backupInterval)) &&
+    (prefs.celestialHidden===undefined||Array.isArray(prefs.celestialHidden)&&prefs.celestialHidden.every(key=>['stars','planets','orbits','wishes','completed','achieved','archived','names','numbers','links'].includes(key))) &&
     (prefs.quickWrite===undefined||['inline','floating','off'].includes(prefs.quickWrite)) &&
     (prefs.homeOrder===undefined||Array.isArray(prefs.homeOrder)&&prefs.homeOrder.length===DEFAULT_PREFS.homeOrder.length&&
       new Set(prefs.homeOrder).size===DEFAULT_PREFS.homeOrder.length&&prefs.homeOrder.every(key=>DEFAULT_PREFS.homeOrder.includes(key)));

@@ -66,7 +66,7 @@ function writeWrapped(ctx,value,x,y,maxWidth,lineHeight,limit) {
   return lines.length*lineHeight;
 }
 
-export function drawRecapImage(canvas,recap,text,shape,slide=null) {
+export function drawRecapImage(canvas,recap,text,shape,slide=null,celestial=false) {
   const width=1080,height=shape==='square'?1080:1920;
   canvas.width=width;canvas.height=height;
   const ctx=canvas.getContext('2d'),size=height===1080?410:740;
@@ -108,6 +108,17 @@ export function drawRecapImage(canvas,recap,text,shape,slide=null) {
     ctx.moveTo(366,top+size*.65);ctx.quadraticCurveTo(495,top+size*.62,687,top+size*.31);ctx.stroke();
     ctx.fillStyle='#fff3d5';ctx.beginPath();ctx.arc(687,top+size*.31,7,0,Math.PI*2);ctx.fill();
   }
+  if(celestial) {
+    const y=top+size*.23;
+    if(recap.completed.length){
+      ctx.strokeStyle='#f0ce90';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(190,y,37,13,-.42,0,2*Math.PI);ctx.stroke();
+      ctx.fillStyle='#ffd580';ctx.beginPath();ctx.arc(211,y-13,9,0,2*Math.PI);ctx.fill();
+    }
+    if(recap.achieved.length){
+      ctx.strokeStyle='#ffd580';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(845,y+25);ctx.quadraticCurveTo(899,y+15,929,y-22);ctx.stroke();
+      ctx.fillStyle='#fff3d5';ctx.beginPath();ctx.arc(929,y-22,7,0,2*Math.PI);ctx.fill();
+    }
+  }
   const metricY=top+(recap.month?size:size*0.75)+(height===1080?14:46);
   ctx.font='700 37px system-ui';
   ctx.fillStyle='#e6d5a8';
@@ -134,6 +145,7 @@ export async function openRecapExport(app,recap,slide) {
   const format=select([['poster',recap.month?'월간 요약 포스터':'연간 요약 포스터'],['slide','현재 슬라이드']],
     'poster',draw,{id:'recap-export-format'});
   const shape=select([['portrait','세로형 1080 × 1920'],['square','정사각형 1080 × 1080']],'portrait',draw,{id:'recap-image-shape'});
+  const celestial=el('input',{type:'checkbox',onchange:draw});
   const disclosure=el('p',{class:'muted','aria-live':'polite'});
   const error=el('p',{class:'error',role:'alert'});
   const selected=new Set();
@@ -147,7 +159,7 @@ export async function openRecapExport(app,recap,slide) {
   });
   function draw() {
     const text=exportText(recap,slide,selected,app,format.value);
-    drawRecapImage(canvas,recap,text,shape.value,format.value==='slide'?slide:null);
+    drawRecapImage(canvas,recap,text,shape.value,format.value==='slide'?slide:null,celestial.checked);
     disclosure.textContent=selected.size?'선택한 개인정보 · '+PRIVACY.filter(([key])=>selected.has(key)).map(([,label])=>label).join(', '):
       '기본 이미지에는 일기·소원·D-day의 개인 내용이 들어가지 않아요.';
   }
@@ -165,7 +177,7 @@ export async function openRecapExport(app,recap,slide) {
   draw();
   await app.prompt('회고 이미지 미리보기',[
     el('div',{class:'grid'},field('내보내기 형식',format),field('이미지 크기',shape)),
-    canvas,disclosure,
+    canvas,disclosure,field('완료한 목표와 달성한 소원의 천체 장식',celestial),
     el('details',{class:'recap-privacy'},el('summary',{},'이미지에 포함할 개인정보'),el('div',{class:'grid'},choices)),
     share,error
   ],'PNG 저장',async()=>{

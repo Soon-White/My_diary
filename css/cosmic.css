@@ -214,3 +214,70 @@ dialog[open] {animation:sheet-in var(--speed-ui) ease-out both;border-radius:var
   .star-sheet {max-height:41dvh}
   .writing-focus .editor-writing #entry-content {min-height:180px}
 }
+
+/* Celestial objects sit over the outer field, independent of the diary canvas. */
+.celestial-stage{position:relative}
+.celestial-stage>.galaxy-preview{display:block;width:100%}
+.celestial-layer,.celestial-links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.celestial-object{
+  position:absolute;transform:translate(-50%,-50%);pointer-events:auto;display:grid;
+  justify-items:center;align-content:center;gap:0;min-width:56px;min-height:49px;
+  max-width:min(25%,104px);padding:2px;border:0;border-radius:12px;background:transparent;
+  color:#c3d8ff;text-shadow:0 1px 5px #050711,0 1px 3px #050711;
+}
+.celestial-object:hover,.celestial-object:focus-visible{background:#182343b8}
+.celestial-object.is-completed,.celestial-object.is-featured{color:#ffd580}
+.celestial-planet{width:45px;height:45px;display:block}
+.celestial-meteor{width:42px;height:28px;display:block}
+.celestial-name,.celestial-number{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.18}
+.celestial-name{font-size:10px;color:#e8ecf5}
+.celestial-number{font-size:11px;font-weight:700}
+.celestial-summary{min-height:35px}
+.celestial-summary button{font-size:12px;background:none}
+.celestial-filters{border-block:1px solid var(--line);padding:4px 0}
+.celestial-filters summary{min-height:44px;align-content:center;cursor:pointer}
+.celestial-filters label,.selection-rows label{display:flex;flex-direction:row-reverse;justify-content:flex-end;align-items:center;gap:8px;min-height:44px}
+.celestial-filters input[type=checkbox],.selection-rows input[type=checkbox]{min-height:0;width:18px;height:18px;flex:0 0 18px}
+.celestial-preview{position:relative;height:155px;margin-top:8px;border-radius:15px;background:radial-gradient(ellipse,#29335e,#080d1b 67%)}
+.celestial-preview .sample-stars{position:absolute;inset:40% 0;text-align:center;color:#e6d5a8}
+.celestial-preview .celestial-object{pointer-events:none}
+dialog.celestial-sheet{margin:auto auto max(8px,env(safe-area-inset-bottom));width:min(100% - 16px,530px)}
+.celestial-spark{animation:celestial-spark .85s ease-out}
+@keyframes celestial-spark{
+  0%{filter:brightness(1)}
+  35%{filter:brightness(1.65) drop-shadow(0 0 12px #ffd580);box-shadow:0 0 0 5px #ffd58065}
+  100%{filter:brightness(1);box-shadow:0 0 0 18px transparent}
+}
+.celestial-layer>.wish-comet{position:absolute;inset:0;max-width:100%;height:100%;width:100%;pointer-events:none}
+.backup-reminder{padding:6px 8px;border-block:1px solid var(--line)}
+.protection-compare{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
+.protection-compare>div{min-width:0}
+.protection-compare p{max-height:20vh;overflow:auto;overflow-wrap:anywhere}
+.selection-rows{max-height:32vh;overflow:auto}
+.book-preview{max-height:55vh;overflow:auto}
+.book-print-surface{display:none}
+.printed-book{background:#f6f0e0;color:#281e1f;font-size:var(--book-size,12pt);line-height:var(--book-leading,1.8);padding:clamp(14px,5vw,50px);overflow-wrap:anywhere}
+.printed-book[data-book-theme=deep]{background:#10162b;color:#f5f1e8}
+.printed-book[data-book-theme=white]{background:#fff;color:#12192a}
+.printed-book a{color:inherit}
+.book-cover{text-align:center;break-after:page}
+ .book-cover h1{color:inherit;font-size:clamp(22px,5vw,38px);line-height:1.22;margin:.55em 0}.book-cover>p:first-child{font-size:.82em;letter-spacing:.12em}
+.book-cover canvas{width:min(100%,300px);height:auto}
+.book-toc{break-after:page}
+.book-entry{border-top:1px solid #a9937255;margin-top:1em;padding-top:1em}
+.book-entry h2,.book-entry time{break-after:avoid}
+.book-break{break-before:page}
+.book-body{white-space:pre-wrap;orphans:2;widows:2}
+.book-meta{font-size:.86em}
+@page{
+  size:A4;margin:14mm;
+  @bottom-center{content:counter(page);font-size:10pt;color:#524d57}
+}
+@media print{
+  body:has(.book-print-surface)>:not(.book-print-surface){display:none!important}
+  body:has(.book-print-surface){background:white}
+  .book-print-surface{display:block}
+  .printed-book{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}
+
+@media(prefers-reduced-motion:reduce){.celestial-spark{animation:none}}

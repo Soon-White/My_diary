@@ -1,3 +1,4 @@
+import {revisionDialog} from './protection.js';
 import {diaryMetadata,moonButton,phaseForKey} from './moon.js';
 import {deleteEntry,saveEntry} from './database.js';
 import {downloadText,tagObjects} from './backup.js';
@@ -8,7 +9,7 @@ export function makeEditor(app,date) {
   let draft = saved ? {...saved,tags:[...saved.tags]} : {
     id:crypto.randomUUID(),date,title:'',content:'',mood:null,categoryId:null,tags:[],createdAt:null,updatedAt:null
   };
-  let revision = 0, committed = 0, timer, writing, deleting = false, closing = false;
+  let revision = 0, committed = 0, timer, writing, deleting = false, closing = false, checkpoint = true, lastCheckpoint = 0;
   const status = el('span',{role:'status',id:'save-status'},saved ? '저장 완료' : '작성 중');
   const stamp = el('span',{id:'save-time'});
   const count = el('span',{id:'character-count'});
@@ -104,7 +105,7 @@ export function makeEditor(app,date) {
     status.classList.add('error');
     return false;
   }
-  function commit() {
+  function commit(explicit=false) {
     if (!validDate(draft.date)) return Promise.resolve(failed('올바른 날짜를 선택해 주세요.'));
     if (revision === committed) return Promise.resolve(true);
     if (!saved && !draft.title.trim() && !draft.content.trim() && !draft.mood && !draft.categoryId && !draft.tags.length) {
@@ -119,15 +120,18 @@ export function makeEditor(app,date) {
       return Promise.resolve(true);
     }
     const target = revision;
+    const capture=checkpoint||explicit||Date.now()-lastCheckpoint>=300000;
     const previousTime = Date.parse(saved?.updatedAt);
     const time = new Date(Math.max(Date.now(),Number.isFinite(previousTime)?previousTime+1:0)).toISOString();
     const entry = {...draft,createdAt:saved?saved.createdAt??null:time,updatedAt:time};
     status.textContent = '저장 중';
     const entryTags = tagObjects(entry.tags);
-    writing = saveEntry(app.db,entry,saved?.updatedAt ?? null,entryTags).then(() => {
+    writing = saveEntry(app.db,entry,saved?.updatedAt ?? null,entryTags,capture?app.prefs.revisionLimit:0).then(() => {
       const isNew = !saved;
       saved = entry;
       committed = target;
+      checkpoint=false;
+      if(capture)lastCheckpoint=Date.now();
       app.putEntry(entry,entryTags,isNew);
       setStamp();
       updateActions();
@@ -147,12 +151,12 @@ export function makeEditor(app,date) {
     clearTimeout(timer);
     if (writing && !await writing) return false;
     if (deleting) return false;
-    const result = await (writing || commit());
+    const result = await (writing || commit(includePending));
     return result && (!includePending || revision === committed || deleting || await flush());
   }
   async function remove() {
     if (!saved || deleting || closing) return;
-    if (!await app.confirm('일기 삭제','이 날짜의 일기를 삭제할까요?', '삭제')) return;
+    if (!await app.confirm('일기 삭제','이 일기는 휴지통으로 이동하며 30일 동안 복구할 수 있습니다.', '삭제')) return;
     if (deleting || closing) return;
     deleting = true;
     clearTimeout(timer);
@@ -200,7 +204,15 @@ export function makeEditor(app,date) {
           el('div',{class:'stack'},field('카테고리',category),field('태그',tagInput),suggestions,
             el('div',{class:'row'},button('태그 추가',addTags),tags))),
         el('details',{class:'panel editor-information',open:true},el('summary',{},'기록 정보'),metadata),
-        el('div',{class:'actions'},deleteButton,exportButton,reader,memoryAction))));
+        el('div',{class:'actions'},deleteButton,exportButton,reader,memoryAction,button('수정 이력',async()=>{
+          if(!saved||!await flush())return;
+          await revisionDialog(app,saved,async version=>{
+            const {title:restoredTitle,content:restoredContent,mood,categoryId,tags}=version;
+            change({title:restoredTitle,content:restoredContent,mood,categoryId:app.data.categories.some(c=>c.id===categoryId)?categoryId:null,tags:[...tags]});
+            title.value=draft.title;content.value=draft.content;category.value=draft.categoryId||'';
+            drawMoods();drawTags();updateCount();await flush();
+          });
+        })))));
   return {node,flush,close,date:() => validDate(draft.date) ? draft.date : (saved?.date || date),
     hasChanges:() => revision !== committed || Boolean(tagInput.value.trim())};
 }

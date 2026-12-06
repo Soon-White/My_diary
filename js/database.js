@@ -1,10 +1,14 @@
 import {fold} from './utils.js';
 
 export const DB_NAME = 'star-diary';
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 export const DEFAULT_CATEGORIES = ['일상','생각','추억','목표','기타'].map((name,index) => ({id:'default-'+index,name}));
 const ORBIT_STORES = ['countdowns','wishes'];
-const STORES = ['entries','categories','tags',...ORBIT_STORES,'memoryExclusions'];
+const PROTECTION = ['trash','diaryRevisions'];
+const ACTIVE = ['entries','categories','tags',...ORBIT_STORES,'memoryExclusions'];
+
+const STORES = [...ACTIVE,...PROTECTION];
+const RETENTION = 30*86400000;
 
 function upgrade(db, transaction, previousVersion) {
   if (previousVersion < 1) {
@@ -16,6 +20,10 @@ function upgrade(db, transaction, previousVersion) {
   }
   if(previousVersion<2) for(const name of ORBIT_STORES) db.createObjectStore(name,{keyPath:'id'});
   if(previousVersion<3) db.createObjectStore('memoryExclusions',{keyPath:'id'});
+  if(previousVersion<4) {
+    db.createObjectStore('trash',{keyPath:'id'}).createIndex('expiresAt','expiresAt');
+    db.createObjectStore('diaryRevisions',{keyPath:'id'});
+  }
 }
 export function openDiary(factory = indexedDB) {
   return new Promise((resolve,reject) => {
@@ -40,15 +48,16 @@ function run(db, names, mode, handler) {
     catch (error) { transaction.abort(); reject(error); }
   });
 }
-export async function readAll(db) {
+export async function readAll(db, includeProtection = true) {
+  const names=includeProtection?STORES:ACTIVE;
   const requests = {};
-  await run(db, STORES, 'readonly', stores => {
-    for (const name of STORES) requests[name] = stores[name].getAll();
+  await run(db, names, 'readonly', stores => {
+    for (const name of names) requests[name] = stores[name].getAll();
   });
-  return Object.fromEntries(STORES.map(name => [name,requests[name].result]));
+  return Object.fromEntries(names.map(name => [name,requests[name].result]));
 }
-export function saveEntry(db, entry, expected, tags) {
-  return run(db, ['entries','categories','tags'], 'readwrite', stores => {
+export function saveEntry(db, entry, expected, tags, limit=0) {
+  return run(db, ['entries','categories','tags',...(limit?['diaryRevisions']:[])], 'readwrite', stores => {
     const current = stores.entries.get(entry.id);
     current.onsuccess = () => {
       if ((current.result?.updatedAt ?? null) !== expected) {
@@ -62,19 +71,99 @@ export function saveEntry(db, entry, expected, tags) {
           else stores.entries.put(entry);
         };
       } else stores.entries.put(entry);
+      if(limit&&current.result) archiveVersion(stores.diaryRevisions,current.result,limit);
       for (const tag of tags) stores.tags.put(tag);
     };
   });
 }
-export function deleteEntry(db, entry) {
-  return run(db, ['entries','memoryExclusions'], 'readwrite', ({entries,memoryExclusions}) => {
-    const request = entries.get(entry.id);
-    request.onsuccess = () => {
-      if (request.result && (request.result.updatedAt ?? null) === (entry.updatedAt ?? null)) {
-        entries.delete(entry.id);
-        memoryExclusions.delete(entry.id);
-      }
+function archiveVersion(store, entry, limit) {
+  const request=store.get(entry.id);
+  request.onsuccess=()=>{
+    const versions=request.result?.versions??[];
+    const values=version=>JSON.stringify([version.title,version.content,version.mood,version.categoryId,version.tags]);
+    if(versions.length&&values(versions.at(-1))===values(entry))return;
+    const {title,content,mood,categoryId,tags,updatedAt}=entry;
+    store.put({id:entry.id,versions:[...versions,{title,content,mood,categoryId,tags,savedAt:updatedAt??null}].slice(-limit)});
+  };
+}
+
+export function readRevisions(db,id) {
+  let request;
+  return run(db,['diaryRevisions'],'readonly',({diaryRevisions})=>{request=diaryRevisions.get(id);})
+    .then(()=>request.result?.versions??[]);
+}
+
+function moveToTrash(stores,entry,now) {
+  const {entries,trash,memoryExclusions}=stores;
+  const exclusion=memoryExclusions.getKey(entry.id);
+  exclusion.onsuccess=()=>trash.put({id:entry.id,entry,excluded:exclusion.result!==undefined,deletedAt:now,expiresAt:now+RETENTION});
+  entries.delete(entry.id);
+  memoryExclusions.delete(entry.id);
+}
+
+export function deleteEntry(db, entry,now=Date.now()) {
+  return run(db,['entries','memoryExclusions','trash'],'readwrite',stores=>{
+    const request=stores.entries.get(entry.id);
+    request.onsuccess=()=>{
+      if(request.result&&(request.result.updatedAt??null)===(entry.updatedAt??null))moveToTrash(stores,request.result,now);
       else request.transaction.abort();
+    };
+  });
+}
+
+export function restoreTrash(db,id,mode='keep',expected=null,mergedContent=null,now=Date.now()) {
+  return run(db,['entries','categories','trash','memoryExclusions','diaryRevisions'],'readwrite',stores=>{
+    const request=stores.trash.get(id);
+    request.onsuccess=()=>{
+      const item=request.result;
+      if(!item||item.expiresAt<=now){request.transaction.abort();return;}
+      const current=stores.entries.index('date').get(item.entry.date);
+      current.onsuccess=()=>{
+        const existing=current.result;
+        if(existing&&(mode==='keep'||existing.id!==expected?.id||existing.updatedAt!==expected.updatedAt)) {
+          current.transaction.abort();return;
+        }
+        const entry={...item.entry};
+        const restore=()=>{
+          if(existing)moveToTrash(stores,existing,now);
+          if(mode==='merge'){
+            archiveVersion(stores.diaryRevisions,entry,20);
+            entry.content=mergedContent;
+            entry.updatedAt=new Date(Math.max(now,(Date.parse(entry.updatedAt)||0)+1)).toISOString();
+          }
+          stores.entries.add(entry);
+          if(item.excluded)stores.memoryExclusions.put({id});
+          stores.trash.delete(id);
+        };
+        if(!entry.categoryId){restore();return;}
+        const category=stores.categories.getKey(entry.categoryId);
+        category.onsuccess=()=>{if(category.result===undefined)entry.categoryId=null;restore();};
+      };
+    };
+  });
+}
+
+export function cleanTrash(db,ids=null,now=Date.now()) {
+  return run(db,PROTECTION,'readwrite',({trash,diaryRevisions})=>{
+    const cursor=ids?trash.openCursor():trash.index('expiresAt').openCursor(IDBKeyRange.upperBound(now));
+    const keys=ids&&new Set(ids);
+    cursor.onsuccess=()=>{
+      const row=cursor.result;
+      if(!row)return;
+      if(!keys||keys.has(row.primaryKey)){diaryRevisions.delete(row.primaryKey);row.delete();}
+      row.continue();
+    };
+  });
+}
+export function trimRevisions(db,limit) {
+  return run(db,['diaryRevisions'],'readwrite',({diaryRevisions})=>{
+    const request=diaryRevisions.openCursor();
+    request.onsuccess=()=>{
+      const row=request.result;
+      if(!row)return;
+      if(!limit)row.delete();
+      else if(row.value.versions.length>limit)row.update({...row.value,versions:row.value.versions.slice(-limit)});
+      row.continue();
     };
   });
 }
@@ -116,7 +205,7 @@ export function replaceData(db, data, expected) {
     for (const name of STORES) {
       const request = stores[name].getAll();
       request.onsuccess = () => {
-        if (JSON.stringify(request.result) !== JSON.stringify(expected[name])) request.transaction.abort();
+        if (JSON.stringify(request.result) !== JSON.stringify(expected[name]??[])) request.transaction.abort();
         else if (--remaining === 0) write();
       };
     }

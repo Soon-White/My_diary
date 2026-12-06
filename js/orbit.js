@@ -29,6 +29,14 @@ function assertCurrent(items,expected) {
 
 async function save(app,transform) {
   const changed=await changeOrbit(app.db,transform);
+  for(const item of changed.countdowns)
+    if(item.completedDate&&!app.data.countdowns.find(previous=>previous.id===item.id)?.completedDate)
+      app.celestialEffects.set('planet:'+item.id,true);
+    else if(!item.completedDate)app.celestialEffects.delete('planet:'+item.id);
+  for(const item of changed.wishes)
+    if(item.status==='achieved'&&app.data.wishes.find(previous=>previous.id===item.id)?.status!=='achieved')
+      app.celestialEffects.set('wish:'+item.id,true);
+    else if(item.status!=='achieved')app.celestialEffects.delete('wish:'+item.id);
   Object.assign(app.data,changed);
 }
 async function act(app,transform,after=()=>app.render()) {
@@ -131,7 +139,14 @@ async function finishCountdown(app,item) {
       wishes:data.wishes.map(wish=>selected.has(wish.id)&&wish.countdownId===item.id&&wish.status==='active'
         ?achieveWish(wish,date):wish)};
   }));
-  if(saved) app.render();
+  if(saved) {
+    app.render();
+    if(app.prefs.celestialHidden.includes('completed')){
+      app.celestialEffects.delete('planet:'+item.id);
+      if(app.prefs.galaxyMotion&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+        app.main.querySelector('.orbit-observation .orbit-art')?.classList.add('celestial-spark');
+    }
+  }
 }
 async function deleteCountdown(app,item) {
   if(!await app.confirm('D-day 삭제','이 D-day를 삭제할까요? 연결된 소원은 그대로 보관되고 연결만 해제돼요.','삭제')) return;
@@ -280,6 +295,7 @@ async function finishWish(app,item) {
     });
   if(!finished)return;
   app.closeOrbitDetail('wishes','achieved');
+  app.celestialEffects.delete('wish:'+item.id);
   await celebrate(app);
 }
 

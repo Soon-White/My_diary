@@ -1,3 +1,4 @@
+import {celestialLayer,celestialList,celestialSettings,monthObjects} from './celestial.js';
 import {button,dateFromKey,dateObject,el,formatDate,localDate,monthLength,MOODS,select} from './utils.js';
 import {galaxyArt,galaxyDates,galaxyModel,monthKey,MOOD_COLORS,starState} from './galaxy.js';
 import {moonButton} from './moon.js';
@@ -40,7 +41,7 @@ function monthEntries(app) {
 
 function createScene(app,entries,detailed,onPick) {
   const {year,month,selected}=app.calendar;
-  const stars=galaxyDates(year,month);
+  const stars=app.prefs.celestialHidden.includes('stars')?[]:galaxyDates(year,month);
   const today=localDate();
   const canvas=el('canvas',{class:'galaxy-canvas '+(detailed?'interactive':''),
     'aria-label':detailed?'날짜별 별이 있는 은하. 아래 날짜 선택으로도 탐색할 수 있어요.':null,
@@ -243,7 +244,11 @@ function createScene(app,entries,detailed,onPick) {
     canvas.addEventListener('pointercancel',event=>finish(event,true));
     canvas.addEventListener('lostpointercapture',event=>finish(event,true));
   }
-  return {canvas,zoomBy:factor=>zoomAt((camera?.to[0]??zoom)*factor,width/2,height/2,true),reset(){
+  return {canvas,datesAt(clientX,clientY) {
+    const target=position({clientX,clientY});
+    return stars.map(star=>({date:star.date,point:project(star)}))
+      .filter(({point})=>Math.hypot(point.x-target.x,point.y-target.y)<=22).map(({date})=>date);
+  },zoomBy:factor=>zoomAt((camera?.to[0]??zoom)*factor,width/2,height/2,true),reset(){
     const from=[zoom,panX,panY];
     zoom=1;panX=panY=0;moveCamera(from,true);
   },focusDate(date,center=false){
@@ -267,20 +272,30 @@ function legend(app) {
 export function renderGalaxyHome(app) {
   const entries=monthEntries(app);
   const scene=createScene(app,entries,false);
+  const objects=monthObjects(app.data,app.prefs,app.calendar.year,app.calendar.month);
   return el('section',{class:'galaxy-panel home-galaxy stack'},
     el('div',{class:'row between sky-index'},
       el('span',{class:'eyebrow'},galaxyModel(app.calendar.year,app.calendar.month).form),
       button('연간 우주',()=>app.openUniverse('year'),{class:'sky-link'})),
     monthControls(app),
-    button([scene.canvas,el('span',{class:'galaxy-enter'},'은하 탐색 ↗')],()=>app.openUniverse('galaxy'),
-      {class:'galaxy-surface galaxy-preview','aria-label':'은하 탐색'}),
+    el('div',{class:'celestial-stage'},button([scene.canvas,el('span',{class:'galaxy-enter'},'은하 탐색 ↗')],()=>app.openUniverse('galaxy'),
+      {class:'galaxy-surface galaxy-preview','aria-label':'은하 탐색'}),celestialLayer(app,objects)),
+    celestialSummary(app,objects),
     el('div',{class:'galaxy-tally'},stats(app,entries),
       button('현재 달',()=>{app.setCalendar(localDate());app.updateRoute();app.render();},{class:'sky-link'})));
+}
+function celestialSummary(app,objects){
+  const {planets,wishes}=objects;
+  const total=planets.length+wishes.length;
+  const extra=Math.max(0,planets.length-3)+Math.max(0,wishes.length-3);
+  return total?el('div',{class:'celestial-summary row between'},el('small',{},'이 달의 천체 · 행성 '+planets.length+' · 별똥별 '+wishes.length),
+    button(extra?'+'+extra+'개의 천체':'천체 목록',()=>void celestialList(app,objects))):null;
 }
 export function renderGalaxyDetail(app) {
   const entries=monthEntries(app);
   const {year,month}=app.calendar;
   const model=galaxyModel(year,month);
+  const objects=monthObjects(app.data,app.prefs,year,month);
   const detail=el('section',{class:'panel stack galaxy-selection','aria-live':'polite','aria-label':'선택한 날짜 미리보기'});
   const close=button('닫기',()=>app.back(),{'aria-label':'별 미리보기 닫기',class:'sheet-dismiss'});
   const scene=createScene(app,entries,true,date=>pick(date,true,true));
@@ -308,7 +323,9 @@ export function renderGalaxyDetail(app) {
     el('section',{class:'panel galaxy-panel stack'},
       el('div',{class:'row between'},button('돌아가기',()=>app.back()),el('small',{},model.form)),
       monthControls(app),
-      el('div',{class:'galaxy-surface'},scene.canvas),
+      el('div',{class:'galaxy-surface celestial-stage'},scene.canvas,celestialLayer(app,objects,{datesAt:scene.datesAt,onDate:date=>pick(date,true,true)})),
+      celestialSummary(app,objects),
+      celestialSettings(app,hidden=>{app.setPrefs({...app.prefs,celestialHidden:hidden});const y=scrollY;app.render();scrollTo(0,y);app.main.querySelector('.celestial-filters').open=true;}),
       el('div',{class:'row galaxy-navigation'},
         el('output',{class:'galaxy-zoom','aria-label':'현재 확대 수준'},'100%'),
         button('＋',()=>scene.zoomBy(1.35),{'aria-label':'확대'}),
@@ -336,9 +353,11 @@ export function renderYear(app) {
   const months=counts.map((count,index)=>{
     const month=index+1;
     const key=monthKey(year,month);
+    const objects=monthObjects(app.data,app.prefs,year,month,today);
     const preview=el('canvas',{width:120,height:91,'aria-hidden':'true'});
     preview.getContext('2d')?.drawImage(galaxyArt(year,month,'mini'),14,-1,92,92);
     return button([el('strong',{},month+'월'),preview,el('small',{},count+' / '+monthLength(year,month)),
+      objects.planets.length||objects.wishes.length?el('small',{class:'year-celestial'},'◉ '+objects.planets.length+' · ☄ '+objects.wishes.length):null,
       key>today.slice(0,7)?el('small',{class:'future-month'},'미래'):null],
     ()=>{app.yearScroll=window.scrollY;app.openUniverse('galaxy',localDate(dateObject(year,month,1)));},
     {class:'universe-month '+(count?'has-diary':'empty-month'),'aria-current':key===today.slice(0,7)?'date':null});

@@ -1,3 +1,4 @@
+import {backupNotice} from './backup-center.js';
 import {button,dateObject,el,formatDate,localDate,monthLength,pad} from './utils.js';
 import {renderGalaxyHome} from './universe.js';
 import {moonButton} from './moon.js';
@@ -61,7 +62,7 @@ export function renderCalendar(app) {
   };
   const quick=app.prefs.quickWrite!=='off'?button('오늘의 별을 기록하기',()=>app.openEditor(today),
     {class:'primary home-quick '+(app.prefs.quickWrite==='floating'?'floating':''),id:'home-quick-write'}):null;
-  return el('div',{class:'stack cosmic-home'},renderGalaxyHome(app),quick,
+  return el('div',{class:'stack cosmic-home'},renderGalaxyHome(app),quick,backupNotice(app),
     el('div',{class:'stack home-widgets'},app.prefs.homeOrder.map(key=>{
       const widget=widgets[key]();
       if(widget)widget.dataset.widget=key;

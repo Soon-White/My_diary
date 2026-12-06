@@ -1,10 +1,10 @@
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 const PREFIX = 'star-diary-shell-';
 const CACHE = PREFIX + VERSION;
 const ROOT = new URL('./', self.location.href);
 const FILES = [
   './index.html', './manifest.webmanifest', './css/styles.css', './css/cosmic.css', './assets/deep-field.svg',
-  './js/app.js', './js/utils.js', './js/cosmic-controls.js', './js/analytics.js', './js/observatory.js', './js/database.js', './js/backup.js',
+  './js/app.js', './js/protection.js', './js/book.js', './js/backup-center.js', './js/backup-v4.js', './js/celestial.js', './js/utils.js', './js/cosmic-controls.js', './js/analytics.js', './js/observatory.js', './js/database.js', './js/backup.js',
   './js/calendar.js', './js/memory-model.js', './js/memories.js', './js/recap.js', './js/recap-art.js', './js/recap-export.js', './js/orbit.js', './js/orbit-art.js', './js/orbit-model.js', './js/galaxy.js', './js/universe.js', './js/moon.js', './js/editor.js', './js/records.js', './js/settings.js',
   './assets/constellation.svg', './assets/icons/icon-192.png',
   './assets/icons/icon-512.png', './assets/icons/maskable-512.png'
