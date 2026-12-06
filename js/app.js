@@ -46,8 +46,15 @@ const app = {
   applyPrefs() {
     const theme = this.prefs.theme === 'system' ? (systemTheme.matches ? 'dark' : 'light') : this.prefs.theme;
     document.documentElement.dataset.theme = theme;
-    document.documentElement.dataset.size = this.prefs.size;
-    document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#0B1020' : '#EEF1F8';
+    const root=document.documentElement;
+    root.dataset.size = this.prefs.size;
+    root.dataset.preset=this.prefs.cosmicPreset;
+    root.dataset.stars=this.prefs.backgroundStars?'on':'off';
+    root.dataset.nebula=this.prefs.nebula?'on':'off';
+    root.dataset.leading=this.prefs.bodyLeading;
+    root.dataset.recordView=this.prefs.recordView;
+    root.dataset.motion=this.prefs.galaxyMotion?'on':'off';
+    document.querySelector('meta[name=theme-color]').content = theme === 'dark' ? '#050711' : '#F6F4EF';
   },
   async refresh() { this.data = await readAll(this.db); },
   categoryName(id) { return this.data.categories.find(c => c.id === id)?.name || '미분류'; },
@@ -93,6 +100,9 @@ const app = {
     const view = this.tab==='calendar' && this.universe==='year' ? renderYear :
       this.tab==='calendar' && this.universe==='galaxy' ? renderGalaxyDetail : views[this.tab];
     main.dataset.motion = this.prefs.galaxyMotion ? 'on' : 'off';
+    main.dataset.view=this.editor?'editor':this.tab;
+    document.body.classList.toggle('writing-focus',!!this.editor?.node.classList.contains('editor-focused'));
+    document.body.classList.toggle('has-quick-write',!this.editor&&this.tab==='calendar'&&!this.universe&&this.prefs.quickWrite==='floating');
     main.replaceChildren(this.editor?.node || view(this));
     byId('settings-back').hidden=this.tab!=='settings';
     byId('open-settings').hidden=this.tab==='settings';
@@ -104,7 +114,7 @@ const app = {
   },
   updateRoute(push=false) {
     const state={diary:routeSession,tab:this.tab,universe:this.universe,year:this.universeYear,
-      date:this.calendar.selected,orbit:this.orbitRoute,scope:this.searchScope??null,recap:this.recapRoute,memoryId:this.memoryId,editorDate:this.editor?.date()??null};
+      date:this.calendar.selected,sheet:!!this.galaxySheet,scroll:push?0:window.scrollY,orbit:this.orbitRoute,scope:this.searchScope??null,recap:this.recapRoute,memoryId:this.memoryId,editorDate:this.editor?.date()??null};
     history[push?'pushState':'replaceState'](state,'');
   },
   openMemory(id) {
@@ -153,6 +163,7 @@ const app = {
   openUniverse(view,date) {
     this.updateRoute();
     this.tab='calendar';
+    this.galaxySheet=false;
     if(view==='year') {
       this.universeYear=this.calendar.year;
       this.yearScroll=0;
@@ -178,6 +189,7 @@ const app = {
     if (message) this.notify(message);
   },
   back() {
+    if(this.galaxySheet&&!this.editor){history.back();return;}
     if (this.exiting) return;
     const surface=!this.editor&&this.universe==='galaxy'&&this.prefs.galaxyMotion&&
       !matchMedia('(prefers-reduced-motion: reduce)').matches && main.querySelector('.galaxy-surface');
@@ -210,6 +222,7 @@ const app = {
     if (state?.diary!==routeSession) {
       this.tab='calendar';
       this.universe=null;
+      this.galaxySheet=false;
       this.setCalendar(this.returnDate||localDate());
     } else {
       this.tab=state.tab;
@@ -218,23 +231,27 @@ const app = {
       this.searchScope=state.scope;
       this.orbitRoute=state.orbit??{menu:'countdowns',id:null};
       this.universe=state.universe;
+      this.galaxySheet=!!state.sheet;
       this.universeYear=state.year;
       this.setCalendar(editor?.date()||this.returnDate||state.date);
     }
     this.returnDate=null;
     this.editor=state?.diary===routeSession&&state.editorDate?makeEditor(this,state.editorDate):null;
-    this.updateRoute();
     this.render();
     this.focusMain();
-    if(this.universe==='year'&&!this.editor) window.scrollTo(0,this.yearScroll);
+    if(this.universe==='year'&&!this.editor)window.scrollTo(0,this.yearScroll);
+    else if(!this.editor&&state?.diary===routeSession)window.scrollTo(0,state.scroll||0);
+    this.updateRoute();
   },
   async navigate(tab) {
     const editor = this.editor;
     if (editor && !await editor.close()) return;
     if (editor) this.setCalendar(editor.date());
+    if(!editor)this.updateRoute();
     const push=!editor&&(this.tab!==tab||!!this.universe||tab==='orbit'&&!!this.orbitRoute.id||tab==='recap'&&!!(this.recapRoute||this.memoryId));
     this.editor = null;
     this.universe=null;
+    this.galaxySheet=false;
     this.tab = tab;
     this.recapRoute=null;
     this.memoryId=null;

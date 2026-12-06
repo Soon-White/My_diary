@@ -456,6 +456,7 @@ const sky = p => p.locator('.galaxy-canvas');
 const skyCount = (p,total) => p.locator('#universe-total-count').getByText(total.toLocaleString('ko-KR')+'개의 별',{exact:true}).waitFor();
 
 async function drawing(page, count, fullyVisible = false) {
+  await sky(page).scrollIntoViewIfNeeded();
   await page.waitForFunction(({count,fullyVisible}) => window.skyPaint?.length === count &&
     (!fullyVisible || window.skyPaint.every(([,blur,alpha]) => blur <= 6 && alpha === 1)), {count,fullyVisible});
   return page.evaluate(() => window.skyPaint);
@@ -521,6 +522,7 @@ test('은하 빈 상태 및 신규·수정·삭제 애니메이션',() => scenar
   await note(p,'첫 별');
   await btn(p,'돌아가기').click();
   await skyCount(p,1);
+  await sky(p).scrollIntoViewIfNeeded();
   await p.waitForFunction(() => window.skyPaint?.some(([,blur]) => blur > 6));
   const original = await drawing(p,1,true);
   await editing(p,'첫 별');
@@ -532,6 +534,7 @@ test('은하 빈 상태 및 신규·수정·삭제 애니메이션',() => scenar
   await btn(p,'일기 삭제').click();
   await dialogAction(p,'삭제');
   await skyCount(p,0);
+  await sky(p).scrollIntoViewIfNeeded();
   await p.waitForFunction(() => window.skyPaint?.some(([,blur,alpha]) => blur <= 6 && alpha > 0 && alpha < 0.5));
   await drawing(p,0);
 }));
@@ -572,7 +575,7 @@ test('은하 패널은 화면 크기·라이트 및 시스템 테마·동작 줄
   for (const width of [320,360,384,412,480,768]) {
     await p.setViewportSize({width,height:830});
     const panel = await p.locator('.galaxy-surface').boundingBox();
-    assert.ok(panel.height>=235 && panel.height<=352 && panel.width<=width);
+    assert.ok(panel.height>=260 && panel.height<=360 && panel.width<=width);
     assert.ok((await sky(p).boundingBox()).height>80);
     await p.waitForFunction(() => {
       const canvas = document.querySelector('.galaxy-canvas');
@@ -649,6 +652,7 @@ test('은하 날짜 선택, 신규 저장, 기분 변경, 삭제 및 미래 날�
   await btn(p,'삭 · 매우 좋지 않음').click();
   await btn(p,'돌아가기').click();
   await btn(p,'일기 열기').waitFor();
+  await sky(p).scrollIntoViewIfNeeded();
   await p.waitForFunction(()=>window.skyPaint?.some(data=>data[3]==='#ba91e8'));
   await skyCount(p,1);
   await btn(p,'일기 열기').click();
@@ -1705,6 +1709,7 @@ test('오프라인 PNG 기본 개인정보 제외·명시 선택·세로와 정�
     };
     Object.defineProperty(navigator,'share',{value:undefined,configurable:true});
   });
+  await ready(p);
   await recapFixture(p);
   await ready(p);
   await context.setOffline(true);
@@ -1811,4 +1816,93 @@ test('누적 일기 5,000개에서도 현재 회고와 로컬 이미지 미리�
   await btn(p,'이미지 저장').click();
   await p.locator('.recap-png-preview').waitFor();
   console.log('누적 5,000개 중 현재 연도 회고 진입·통계 표시 '+duration+'ms');
+}));
+
+test('새 은하 네 유형의 결정론적 텍스처, 품질별 입자 및 캐시 상한',()=>scenario(async p=>{
+  const result=await p.evaluate(async()=>{
+    const {galaxyArt,galaxyModel,galaxyDates,galaxyCacheUsage,GALAXY_QUALITY}=await import('./js/galaxy.js');
+    const rendered=new Map();
+    for(let month=1;month<=12;month++){
+      const type=galaxyModel(2026,month).form;
+      if(!rendered.has(type)){
+        const art=galaxyArt(2026,month,'medium');
+        rendered.set(type,art.toDataURL());
+      }
+    }
+    const art=galaxyArt(2026,1,'low');
+    const sameInstance=art===galaxyArt(2026,1,'low');
+    const initial=art.toDataURL();
+    const positions=JSON.stringify(galaxyDates(2026,1));
+    for(let month=1;month<=36;month++)galaxyArt(2030+Math.floor(month/12),month%12+1,'high');
+    return {
+      forms:rendered.size,distinct:new Set(rendered.values()).size, sameInstance,
+      retained:galaxyCacheUsage().bytes,
+      stable:initial===galaxyArt(2026,1,'low').toDataURL()&&positions===JSON.stringify(galaxyDates(2026,1)),
+      sizes:['low','medium','high'].map(key=>galaxyArt(2026,1,key).width),
+      backgroundDiff:initial!==galaxyArt(2026,1,'low',{backgroundStars:false,nebula:false}).toDataURL(),
+      qualities:Object.keys(GALAXY_QUALITY)
+    };
+  });
+  assert.equal(result.forms,4);
+  assert.equal(result.distinct,4);
+  assert.ok(result.sameInstance&&result.stable&&result.backgroundDiff);
+  assert.deepEqual(result.qualities,['mini','low','medium','high']);
+  assert.ok(result.sizes[0]<result.sizes[1]&&result.sizes[1]<result.sizes[2]);
+  assert.ok(result.retained<=12*1024*1024);
+}));
+test('테마 미리보기와 위젯 드래그·이동 버튼, 재실행 및 라이트 토큰',()=>scenario(async p=>{
+  await tab(p,'settings');
+  await p.locator('[data-preset=garden]').click();
+  assert.equal(await p.locator('html').getAttribute('data-preset'),'garden');
+  const moon=p.locator('.home-layout-list [data-home-key=moon] .widget-handle');
+  const destination=p.locator('.home-layout-list [data-home-key=countdown]');
+  await moon.scrollIntoViewIfNeeded();
+  const a=await moon.boundingBox(),b=await destination.boundingBox();
+  await p.mouse.move(a.x+a.width/2,a.y+a.height/2);
+  await p.mouse.down();
+  await p.mouse.move(b.x+b.width/2,b.y+b.height/2,{steps:6});
+  await p.mouse.up();
+  const rows=p.locator('.home-layout-list li');
+  assert.equal(await rows.first().getAttribute('data-home-key'),'countdown');
+  await btn(p,'추억의 별 위로').click();
+  await tab(p,'calendar');
+  await p.reload();
+  assert.equal(await p.locator('html').getAttribute('data-preset'),'garden');
+  await tab(p,'settings');
+  assert.deepEqual(await rows.evaluateAll(nodes=>nodes.slice(0,3).map(node=>node.dataset.homeKey)),['countdown','memory','moon']);
+  await p.locator('#theme').selectOption('light');
+  assert.equal(await p.locator('html').getAttribute('data-theme'),'light');
+  await btn(p,'기본 위젯 순서 복원').click();
+  assert.equal(await rows.first().getAttribute('data-home-key'),'moon');
+}));
+test('빠른 작성, 집중 모드, 작은 화면과 자동 저장',()=>scenario(async p=>{
+  await btn(p,'오늘의 별을 기록하기').click();
+  await btn(p,'집중 작성').click();
+  assert.equal(await p.locator('.tabs').isVisible(),false);
+  await p.setViewportSize({width:320,height:430});
+  await p.locator('#entry-content').fill('집중해서 남긴 가상 일기 🌙');
+  await status(p,/저장 완료/);
+  assert.equal(await btn(p,'집중 작성 종료').isVisible(),true);
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await btn(p,'집중 작성 종료').click();
+  assert.equal(await p.locator('.tabs').isVisible(),true);
+  await p.goBack();
+  await skyCount(p,1);
+  await p.reload();
+  await btn(p,'오늘의 별을 기록하기').click();
+  assert.equal(await p.locator('#entry-content').inputValue(),'집중해서 남긴 가상 일기 🌙');
+}));
+test('별 미리보기 하단 시트와 브라우저 뒤로 가기, 확대 수준',()=>scenario(async p=>{
+  await openGalaxy(p);
+  await btn(p,'확대').click();
+  await p.locator('output.galaxy-zoom').getByText('135%').waitFor();
+  await datePicker(p).selectOption({index:1});
+  const sheet=p.locator('.star-sheet');
+  await sheet.waitFor();
+  assert.equal(await sheet.evaluate(node=>getComputedStyle(node).position),'fixed');
+  await p.goBack();
+  await sheet.waitFor({state:'detached'});
+  await p.locator('.interactive').waitFor();
+  await p.goBack();
+  await p.locator('.home-galaxy').waitFor();
 }));

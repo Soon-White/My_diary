@@ -1,4 +1,4 @@
-import {diaryMetadata,moonButton} from './moon.js';
+import {diaryMetadata,moonButton,phaseForKey} from './moon.js';
 import {deleteEntry,saveEntry} from './database.js';
 import {downloadText,tagObjects} from './backup.js';
 import {button,el,entryTitle,field,fold,moodFor,MOODS,select,tagsFrom,validDate} from './utils.js';
@@ -35,12 +35,14 @@ export function makeEditor(app,date) {
     if (!await flush() || !saved) return;
     const mood = moodFor(saved.mood);
     await app.prompt(entryTitle(saved), [
+      el('p',{class:'reader-orbit'},el('span',{class:'reader-star','data-mood-color':saved.mood||'none','aria-hidden':'true'},'✦'),
+        '달 위상 · '+phaseForKey(saved.date).name),
       diaryMetadata(saved,saved.date),
       el('div',{class:'chips'},
         mood ? el('span',{class:'chip'},mood[1]+' '+mood[2]) : null,
         el('span',{class:'chip'},app.categoryName(saved.categoryId)),
         saved.tags.map(tag => el('span',{class:'chip'},'#'+tag))),
-      el('p',{class:'diary-text'},saved.content)
+      el('p',{class:'diary-text reader-body'},saved.content)
     ],'닫기');
   });
   const memoryAction=button('',async()=>{
@@ -62,8 +64,8 @@ export function makeEditor(app,date) {
 
   function drawMoods() {
     const focused = moods.contains(document.activeElement) ? document.activeElement.dataset.mood : null;
-    moods.replaceChildren(...MOODS.map(([id,icon,phase,meaning]) => button(
-      [el('span',{'aria-hidden':'true'},icon),phase],
+    moods.replaceChildren(...MOODS.map(([id,,phase,meaning]) => button(
+      [el('span',{'aria-hidden':'true',class:'mood-orb','data-mood-color':id},'✦'),phase],
       () => { change({mood:draft.mood === id ? null : id}); drawMoods(); },
       {'data-mood':id,'aria-label':phase+' · '+meaning,'aria-pressed':String(draft.mood === id)}
     )));
@@ -178,18 +180,27 @@ export function makeEditor(app,date) {
   drawMoods();
   drawTags();
   const heading = el('h1',{},saved ? '일기 편집' : '새 일기');
-  const node = el('section',{class:'stack'},
-    el('div',{class:'row between'},heading,button('돌아가기',() => app.back())),
-    el('div',{class:'panel stack'},
-      el('div',{class:'grid'},field('날짜',dateInput),field('카테고리',category)),
-      metadata,
+  const focus=button('집중 작성',()=>{
+    const on=node.classList.toggle('editor-focused');
+    document.body.classList.toggle('writing-focus',on);
+    focus.textContent=on?'집중 작성 종료':'집중 작성';
+    focus.setAttribute('aria-pressed',String(on));
+    if(on)content.focus({preventScroll:true});
+  },{'aria-pressed':'false',class:'focus-switch'});
+  const node = el('section',{class:'stack editor-composer'},
+    el('div',{class:'row between editor-toolbar'},heading,el('div',{class:'row'},focus,button('돌아가기',() => app.back(),{class:'editor-back'}))),
+    el('div',{class:'editor-writing stack'},
+      el('div',{class:'entry-date-line'},field('날짜',dateInput)),
       field('제목',title),field('본문',content),
-      el('div',{class:'row between muted'},el('small',{},status),el('small',{},count)),
-      el('small',{},stamp),
-      el('div',{class:'stack'},el('h3',{},'기분'),moods),
-      el('div',{class:'stack'},field('태그',tagInput),suggestions,
-        el('div',{class:'row'},button('태그 추가',addTags),tags)),
-      el('div',{class:'actions'},deleteButton,exportButton,reader,memoryAction,button('저장',() => flush(),{class:'primary'}))));
+      el('div',{class:'row between editor-status'},el('small',{},status),el('small',{},count),el('small',{},stamp)),
+      el('div',{class:'actions editor-save'},button('저장',() => flush(),{class:'primary'})),
+      el('div',{class:'stack editor-extras'},
+        el('div',{class:'panel stack'},el('h3',{},'기분'),moods),
+        el('details',{class:'panel editor-organization',open:true},el('summary',{},'카테고리 및 태그'),
+          el('div',{class:'stack'},field('카테고리',category),field('태그',tagInput),suggestions,
+            el('div',{class:'row'},button('태그 추가',addTags),tags))),
+        el('details',{class:'panel editor-information',open:true},el('summary',{},'기록 정보'),metadata),
+        el('div',{class:'actions'},deleteButton,exportButton,reader,memoryAction))));
   return {node,flush,close,date:() => validDate(draft.date) ? draft.date : (saved?.date || date),
     hasChanges:() => revision !== committed || Boolean(tagInput.value.trim())};
 }

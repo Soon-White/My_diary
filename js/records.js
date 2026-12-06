@@ -82,15 +82,17 @@ export function renderRecords(app) {
   const tagOptions = app.data.tags.map(t => [t.key,t.name]);
   if (filter.category && filter.category !== '-' && !app.data.categories.some(c => c.id === filter.category)) filter.category = '';
   if (filter.tag && !tagOptions.some(([key]) => key === filter.tag)) filter.tag = '';
-  const controls = el('div',{class:'grid panel'},
+  const display=field('보기 방식',select([['card','미리보기 카드'],['list','간결한 목록']],app.prefs.recordView,
+    recordView=>app.setPrefs({...app.prefs,recordView}),{id:'record-view'}));
+  const controls = el('div',{class:'grid panel record-filters'},
     choices('order','정렬',[['desc','최신순'],['asc','오래된 순']]),
     choices('year','연도',[['','모든 연도'],...years.map(y => [y,y+'년'])]),
     choices('month','월',[['','모든 월'],...Array.from({length:12},(_,i) => [String(i+1).padStart(2,'0'),(i+1)+'월'])]),
     choices('mood','기분',[['','모든 기분'],['-','선택 안 함'],...MOODS.map(([id,icon,phase]) => [id,icon+' '+phase])]),
     choices('category','카테고리',[['','모든 카테고리'],['-','미분류'],...app.data.categories.map(c => [c.id,c.name])]),
-    choices('tag','태그',[['','모든 태그'],...tagOptions]));
+    choices('tag','태그',[['','모든 태그'],...tagOptions]),display);
   update();
-  return el('section',{class:'stack'},el('div',{class:'row between'},el('h1',{},'기록'),el('div',{class:'row'},button('검색',()=>app.openAnalyticsResults(null)),button('일기 쓰기',() => app.openEditor(localDate()),{class:'primary'}))), controls,results);
+  return el('section',{class:'stack records-view'},el('div',{class:'row between'},el('h1',{},'기록'),el('div',{class:'row'},button('검색',()=>app.openAnalyticsResults(null)),button('일기 쓰기',() => app.openEditor(localDate()),{class:'primary'}))), controls,results);
 }
 export function renderSearch(app) {
   const results = el('div',{class:'stack'});
@@ -118,7 +120,7 @@ export function renderSearch(app) {
   }
   input.addEventListener('input',() => { app[queryKey] = input.value; cancelAnimationFrame(frame); frame = requestAnimationFrame(update); });
   update();
-  return el('section',{class:'stack'},el('div',{class:'row between'},el('h1',{},scope?scope.label:'검색'),button('돌아가기',()=>app.back())),
+  return el('section',{class:'stack records-view'},el('div',{class:'row between'},el('h1',{},scope?scope.label:'검색'),button('돌아가기',()=>app.back())),
     scope?.range?el('p',{class:'muted'},scope.range.start+' ~ '+scope.range.end):null,
     el('div',{class:'panel'},field('일기 검색',input)),results);
 }

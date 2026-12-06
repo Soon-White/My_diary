@@ -16,7 +16,7 @@ function gradient(name,colors,attrs={}) {
 
 export function orbitArt(planet,progress,compact=false) {
   const [,label,light,dark]=PLANETS.find(([key])=>key===planet)||PLANETS[0];
-  const key='orbit'+(++id), star=key+'sun', sphere=key+'planet', aura=key+'aura';
+  const key='orbit'+(++id), star=key+'sun', sphere=key+'planet', aura=key+'aura',clip=key+'surface';
   const radius=68,center=90,fraction=(progress??0)/100;
   const angle=fraction*2*Math.PI;
   const x=center+radius*Math.sin(angle),y=center-radius*Math.cos(angle);
@@ -26,7 +26,9 @@ export function orbitArt(planet,progress,compact=false) {
     svgNode('defs',{},
       gradient(star,[[0,'#fff9e7'],['56%','#f6c982'],['100%','#a9654b']],{cx:'36%',cy:'29%'}),
       gradient(sphere,[[0,'#fff7e7'],['38%',light],['100%',dark]],{cx:'31%',cy:'26%'}),
-      gradient(aura,[[0,'#ffd98c',0.28],['100%','#ffd98c',0]])),
+      gradient(aura,[[0,'#ffd98c',0.28],['100%','#ffd98c',0]]),
+      svgNode('clipPath',{id:clip},svgNode('circle',{cx:x,cy:y,r:8.4}))),
+    svgNode('ellipse',{cx:center,cy:center,rx:86,ry:51,fill:'none',stroke:'#7285b9','stroke-width':.5,opacity:.27,transform:'rotate(-23 90 90)'}),
     svgNode('circle',{cx:center,cy:center,r:84,fill:'url(#'+aura+')',opacity:0.42}),
     svgNode('circle',{cx:center,cy:center,r:radius,fill:'none',stroke:'#33496c','stroke-width':2.5}),
     svgNode('circle',{cx:center,cy:center,r:radius+10,fill:'none',stroke:'#6880b1','stroke-width':0.5,opacity:0.45,'stroke-dasharray':'2 5'}),
@@ -35,6 +37,9 @@ export function orbitArt(planet,progress,compact=false) {
     svgNode('circle',{cx:center,cy:center,r:compact?26:22,fill:'url(#'+star+')',opacity:compact?0.88:0.57}),
     svgNode('circle',{cx:x,cy:y,r:14,fill:light,opacity:0.14}),
     svgNode('circle',{cx:x,cy:y,r:8.5,fill:'url(#'+sphere+')',stroke:light,'stroke-width':0.6}),
+    svgNode('g',{'clip-path':'url(#'+clip+')',transform:'rotate(-18 '+x+' '+y+')'},
+      ...[-5,-2,2,5].map((row,index)=>svgNode('path',{d:'M'+(x-12)+' '+(y+row)+' Q'+x+' '+(y+row+4)+' '+(x+12)+' '+(y+row),
+        fill:'none',stroke:index%2?dark:light,'stroke-width':index%2?1.8:1.05,opacity:.40}))),
     ...(ringed?[svgNode('ellipse',{cx:x,cy:y,rx:14,ry:4,transform:'rotate(-23 '+x+' '+y+')',
       fill:'none',stroke:light,'stroke-width':1.3,opacity:0.78})]:[]));
   return el('span',{class:'orbit-art '+(compact?'compact':''),title:label,'aria-hidden':'true'},svg);

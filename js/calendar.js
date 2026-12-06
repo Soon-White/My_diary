@@ -15,7 +15,7 @@ export function renderCalendar(app) {
   const detail = el('section',{class:'panel stack','aria-label':'선택한 날짜의 일기'});
   const renderDetail = date => {
     const entry = entries.get(date);
-    const action=detail.parentNode?.querySelector('#home-write');
+    const action=detail.closest('.cosmic-home')?.querySelector('#home-write');
     if(action)action.textContent=entry?'일기 편집':'일기 쓰기';
     detail.replaceChildren(el('h2',{},formatDate(date)), moonButton(app,date), entry
       ? entryCard(app,entry)
@@ -46,17 +46,26 @@ export function renderCalendar(app) {
     app.render();
     app.main.querySelector(offset < 0 ? '#prev-month' : '#next-month')?.focus();
   }
-  return el('div',{class:'stack'},
-    renderGalaxyHome(app),
-    renderOrbitWidgets(app,'countdown'),memoryWidget(app),
-    el('section',{class:'panel calendar','aria-label':'월간 달력'},
-      el('div',{class:'row between month'},
-        button('‹',() => move(-1),{id:'prev-month','aria-label':'이전 달',disabled:year===1 && month===1}),
-        el('h2',{'aria-live':'polite'},year+'년 '+month+'월'),
-        button('›',() => move(1),{id:'next-month','aria-label':'다음 달',disabled:year===9999 && month===12})),
-      el('div',{class:'week'},[...'일월화수목금토'].map(day => el('span',{},day))),
-      el('div',{class:'days'},days),
-      el('p',{class:'month-count muted'},'이 달에 '+entries.size+'개의 별을 기록했어요.')),
-    detail,renderOrbitWidgets(app,'wish'),
+  const calendar=el('section',{class:'panel calendar','aria-label':'월간 달력'},
+    el('div',{class:'row between month'},
+      button('‹',() => move(-1),{id:'prev-month','aria-label':'이전 달',disabled:year===1 && month===1}),
+      el('h2',{'aria-live':'polite'},year+'년 '+month+'월'),
+      button('›',() => move(1),{id:'next-month','aria-label':'다음 달',disabled:year===9999 && month===12})),
+    el('div',{class:'week'},[...'일월화수목금토'].map(day => el('span',{},day))),
+    el('div',{class:'days'},days),
+    el('p',{class:'month-count muted'},'이 달에 '+entries.size+'개의 별을 기록했어요.'));
+  const widgets={
+    moon:()=>app.prefs.homeMoon?el('section',{class:'home-moon-band'},moonButton(app,today,'오늘의 달',new Date())):null,
+    countdown:()=>renderOrbitWidgets(app,'countdown'),memory:()=>memoryWidget(app),
+    calendar:()=>calendar,preview:()=>detail,wish:()=>renderOrbitWidgets(app,'wish')
+  };
+  const quick=app.prefs.quickWrite!=='off'?button('오늘의 별을 기록하기',()=>app.openEditor(today),
+    {class:'primary home-quick '+(app.prefs.quickWrite==='floating'?'floating':''),id:'home-quick-write'}):null;
+  return el('div',{class:'stack cosmic-home'},renderGalaxyHome(app),quick,
+    el('div',{class:'stack home-widgets'},app.prefs.homeOrder.map(key=>{
+      const widget=widgets[key]();
+      if(widget)widget.dataset.widget=key;
+      return widget;
+    })),
     button(entries.has(selected)?'일기 편집':'일기 쓰기',()=>app.openEditor(app.calendar.selected),{class:'primary',id:'home-write'}));
 }

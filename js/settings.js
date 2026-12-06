@@ -1,3 +1,4 @@
+import {homeLayout,themePreview} from './cosmic-controls.js';
 import {exclusionSettings} from './memories.js';
 import {SECTIONS} from './analytics.js';
 import {createBackup,downloadText,mergeBackup,parseBackup} from './backup.js';
@@ -135,17 +136,25 @@ export function renderSettings(app) {
   });
   return el('section',{class:'stack'},el('h1',{},'설정'),error,
     el('section',{class:'panel stack'},el('h2',{},'화면 및 테마'),
-      field('테마',select(themeOptions,app.prefs.theme,theme => update({theme}),{id:'theme'}))),
+      field('테마',select(themeOptions,app.prefs.theme,theme => update({theme}),{id:'theme'})),themePreview(app,update)),
     el('section',{class:'panel stack'},el('h2',{},'일기 작성'),
       field('본문 글자 크기',select(sizeOptions,app.prefs.size,size => update({size:Number(size)}),{id:'font-size'})),
+      field('본문 줄 간격',select([['tight','좁게'],['normal','보통'],['wide','넓게']],app.prefs.bodyLeading,bodyLeading=>update({bodyLeading}),{id:'body-leading'})),
+      field('기록 목록 보기',select([['list','간결한 목록'],['card','본문 미리보기 카드']],app.prefs.recordView,recordView=>update({recordView}),{id:'record-view-setting'})),
       el('p',{class:'diary-text',id:'font-preview'},'오늘의 이야기를 별 하나로 남겨요.')),
     el('section',{class:'panel stack'},el('h2',{},'우주 및 은하'),
       toggle('galaxyMotion','은하 애니메이션'),toggle('galaxyGlow','별 발광 효과'),
-      field('은하 렌더링 품질',select([['auto','자동'],['low','낮음'],['high','높음']],app.prefs.galaxyQuality,
+      field('은하 렌더링 품질',select([['auto','자동'],['low','낮음'],['medium','보통'],['high','높음']],app.prefs.galaxyQuality,
         galaxyQuality=>update({galaxyQuality}),{id:'galaxyQuality'})),
-      toggle('galaxyLegend','별 색상 범례 표시')),
+      toggle('galaxyLegend','별 색상 범례 표시'),
+      field('발광 강도',select([['soft','은은하게'],['normal','보통'],['strong','선명하게']],app.prefs.galaxyIntensity,
+        galaxyIntensity=>update({galaxyIntensity}),{id:'galaxy-intensity'})),
+      toggle('backgroundStars','배경 별 표시'),toggle('nebula','성운 효과 표시')),
     el('section',{class:'panel stack'},el('h2',{},'홈 위젯'),
-      toggle('homeCountdown','대표 D-day 위젯'),toggle('homeWishes','별똥별 소원 위젯'),toggle('homeMemory','홈 화면 추억의 별')),
+      toggle('homeCountdown','대표 D-day 위젯'),toggle('homeWishes','별똥별 소원 위젯'),toggle('homeMemory','홈 화면 추억의 별'),toggle('homeMoon','오늘의 달 표시'),
+      field('오늘의 작성 버튼',select([['inline','은하 아래'],['floating','화면 아래에 고정'],['off','표시 안 함']],
+        app.prefs.quickWrite,quickWrite=>update({quickWrite}),{id:'quick-write-setting'})),
+      homeLayout(app,update)),
     el('section',{class:'panel stack'},el('h2',{},'별빛 관측소'),el('p',{class:'muted'},'관측 탭에 표시할 영역'),
       el('div',{class:'grid observation-settings'},observations)),
     el('section',{class:'panel stack'},el('h2',{},'추억 및 회고'),
@@ -155,7 +164,12 @@ export function renderSettings(app) {
     el('section',{class:'panel stack'},el('h2',{},'데이터 및 백업'),
       el('p',{class:'muted'},'저장된 일기 '+app.data.entries.length+'개'),
       el('div',{class:'actions'},button('전체 JSON 백업',backup),button('백업 파일 복원',() => restoreInput.click()),
-        button('전체 TXT 내보내기',text),button('전체 데이터 삭제',deleteAll,{class:'danger'})),restoreInput),
+        button('전체 TXT 내보내기',text),button('전체 데이터 삭제',deleteAll,{class:'danger'})),restoreInput,
+      button('화면 설정 기본값으로 복원',guarded(async()=>{
+        if(await app.confirm('화면 설정 복원','테마, 홈 구성, 표시 및 작성 환경설정을 기본값으로 되돌려요. 일기와 추천 제외 목록은 계속 보관돼요.','기본값 복원')){
+          app.setPrefs(DEFAULT_PREFS);app.render();
+        }
+      }))),
     el('section',{class:'panel stack'},el('h2',{},'별의 기록 · v'+VERSION),
       el('p',{},'일기는 이 브라우저의 IndexedDB에 저장됩니다. 서버로 일기를 전송하지 않습니다.'),
       el('p',{class:'muted'},'비밀번호 잠금과 데이터 암호화는 제공되지 않습니다. 브라우저 데이터를 지우거나 기기를 바꾸기 전에 JSON으로 백업하세요.'),

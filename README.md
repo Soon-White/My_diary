@@ -1,6 +1,6 @@
 # 별의 기록 · Star Diary
 
-별의 기록 v0.5.0은 오늘의 이야기를 밤하늘에 별 하나처럼 남기는 한국어 모바일 일기입니다. HTML, CSS, JavaScript 정적 파일로 실행되며 앱 사용에 계정이나 빌드 도구가 필요하지 않습니다.
+별의 기록 v0.6.0은 오늘의 이야기를 밤하늘에 별 하나처럼 남기는 한국어 모바일 일기입니다. HTML, CSS, JavaScript 정적 파일로 실행되며 앱 사용에 계정이나 빌드 도구가 필요하지 않습니다.
 
 ## Android에서 열기
 
@@ -31,4 +31,4 @@ NODE_PATH=/path/to/node_modules CHROMIUM_PATH=/usr/bin/chromium node --test test
 
 Playwright가 관리하는 Chromium을 설치했다면 `CHROMIUM_PATH`를 생략할 수 있습니다. 테스트 서버는 임의의 로컬 포트에서 앱을 `/My_diary/`에 제공하며 임시 브라우저 컨텍스트와 가상의 일기를 사용합니다.
 
-[v0.5.0 구현 보고서](docs/implementation-v050.md)
+[v0.6.0 구현 보고서](docs/implementation-v060.md)

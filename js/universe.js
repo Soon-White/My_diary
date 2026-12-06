@@ -50,30 +50,41 @@ function createScene(app,entries,detailed,onPick) {
   const animated=app.prefs.galaxyMotion&&!later;
   const activeDate=stars.some(star=>app.starEffects.has(star.date));
   let width=0,height=0,zoom=1,panX=0,panY=0,frame=0,start,selection=selected;
-  let visible=false,dragged=false;
+  let visible=false,dragged=false,camera=null;
   const pointers=new Map();
 
   function project(star) {
     const size=Math.min(width,height)*zoom;
     return {x:width/2+panX+(star.x-0.5)*size,y:height/2+panY+(star.y-0.5)*size};
   }
-  function schedule() { if(visible&&!frame) frame=requestAnimationFrame(draw); }
+  function schedule() { if(visible&&!document.hidden&&!frame) frame=requestAnimationFrame(draw); }
   function draw(now) {
     frame=0;
-    if(!canvas.isConnected||!visible||!ctx) return;
+    if(!canvas.isConnected||!visible||document.hidden||!ctx) return;
     width=canvas.clientWidth;
     height=canvas.clientHeight;
     if(!width||!height) return;
-    const quality=app.prefs.galaxyQuality==='auto'?(Math.min(width,height)>=430?'high':'low'):app.prefs.galaxyQuality;
+    if(camera) {
+      const t=Math.min(1,(now-camera.at)/240);
+      const easing=1-(1-t)**3;
+      zoom=camera.from[0]+(camera.to[0]-camera.from[0])*easing;
+      panX=camera.from[1]+(camera.to[1]-camera.from[1])*easing;
+      panY=camera.from[2]+(camera.to[2]-camera.from[2])*easing;
+      if(t===1)camera=null;
+    }
+    const quality=app.prefs.galaxyQuality==='auto'?(Math.min(width,height)>=365?'high':navigator.hardwareConcurrency<=4?'low':'medium'):app.prefs.galaxyQuality;
+    canvas.dataset.quality=quality;
     const dpr=Math.min(devicePixelRatio||1,quality==='high'?2:1.5);
     const w=Math.round(width*dpr),h=Math.round(height*dpr);
     if(canvas.width!==w) canvas.width=w;
     if(canvas.height!==h) canvas.height=h;
     ctx.setTransform(w/width,0,0,h/height,0,0);
     ctx.clearRect(0,0,width,height);
-    const size=Math.min(width,height)*zoom;
+    const size=(detailed?Math.min(width,height):Math.min(width,height*1.17))*zoom;
     const center=project({x:0.5,y:0.5});
-    const image=galaxyArt(year,month,quality);
+    const glow=app.prefs.galaxyIntensity;
+    const image=galaxyArt(year,month,quality,{backgroundStars:app.prefs.backgroundStars,nebula:app.prefs.nebula,
+      glow:app.prefs.galaxyGlow?glow:'soft'});
     ctx.drawImage(image,center.x-size/2,center.y-size/2,size,size);
     if(start===undefined) start=now;
     const elapsed=animated&&activeDate ? Math.min(1,(now-start)/760) : 1;
@@ -90,7 +101,7 @@ function createScene(app,entries,detailed,onPick) {
       ctx.fillStyle=erased?effect.color:bright?state.color:'#9fb3da';
       if(app.prefs.galaxyGlow&&bright) {
         ctx.shadowColor=ctx.fillStyle;
-        ctx.shadowBlur=6+(writing?10*Math.sin(Math.PI*elapsed):0);
+        ctx.shadowBlur=(6+(writing?10*Math.sin(Math.PI*elapsed):0))*({soft:.45,normal:1,strong:1.5}[glow]||1);
       }
       ctx.beginPath();
       if(bright) {
@@ -100,6 +111,7 @@ function createScene(app,entries,detailed,onPick) {
         ctx.quadraticCurveTo(x-1,y+1,x-size,y);
         ctx.quadraticCurveTo(x-1,y-1,x,y-size*1.45);
         ctx.fill();
+        ctx.shadowBlur=0;ctx.lineWidth=.55;ctx.strokeStyle='#f5f1e8bb';ctx.stroke();ctx.lineWidth=1;
       } else {
         ctx.arc(x,y,size,0,Math.PI*2);
         ctx.strokeStyle=ctx.fillStyle;
@@ -111,21 +123,23 @@ function createScene(app,entries,detailed,onPick) {
         ctx.beginPath();
         ctx.arc(x,y,state.today?9:7,0,Math.PI*2);
         ctx.strokeStyle=state.today?'#E6D5A8':'#A7B8E8';
+        ctx.lineWidth=state.today?1.25:1;
         ctx.stroke();
       }
       if(detailed) {
-        ctx.font='600 10px system-ui,sans-serif';
+        ctx.font='650 '+(zoom>1.5?12:10)+'px system-ui,sans-serif';
         ctx.textAlign='center';
         ctx.lineWidth=2.6;
         ctx.strokeStyle='#080d1b';
         ctx.fillStyle=state.future&&!bright?'#a3adbf':'#e8ecf5';
-        ctx.strokeText(star.day,x,y+15);
-        ctx.fillText(star.day,x,y+15);
+        const label=state.today?'오늘 '+star.day:star.day;
+        ctx.strokeText(label,x,y+15);
+        ctx.fillText(label,x,y+15);
         ctx.lineWidth=1;
       }
     }
-    if(elapsed<1) schedule();
-    else if(activeDate) for(const star of stars) app.starEffects.delete(star.date);
+    if(elapsed<1||camera) schedule();
+    if(elapsed===1&&activeDate) for(const star of stars) app.starEffects.delete(star.date);
   }
 
   const resize=new ResizeObserver(schedule);
@@ -136,20 +150,44 @@ function createScene(app,entries,detailed,onPick) {
   });
   resize.observe(canvas);
   intersection.observe(canvas);
-  const cleanup=()=>{resize.disconnect();intersection.disconnect();if(frame)cancelAnimationFrame(frame);};
+  const onVisibility=()=>{
+    if(document.hidden&&frame){cancelAnimationFrame(frame);frame=0;}
+    else if(!document.hidden)schedule();
+  };
+  document.addEventListener('visibilitychange',onVisibility);
+  const cleanup=()=>{
+    resize.disconnect();intersection.disconnect();if(frame)cancelAnimationFrame(frame);
+    document.removeEventListener('visibilitychange',onVisibility);
+  };
   app.sceneCleanups.push(cleanup);
   function limitPan() {
-    panX=clamp(panX,-width*zoom/2,width*zoom/2);
-    panY=clamp(panY,-height*zoom/2,height*zoom/2);
+    const horizontal=Math.max(12,(width*(zoom-1))/2+width*.16);
+    const vertical=Math.max(12,(height*(zoom-1))/2+height*.16);
+    panX=clamp(panX,-horizontal,horizontal);
+    panY=clamp(panY,-vertical,vertical);
   }
-  function zoomAt(next,x=width/2,y=height/2) {
+  function updateZoomLabel(value) {
+    canvas.dataset.zoom=value.toFixed(2);
+    const label=canvas.closest('.galaxy-panel')?.querySelector('.galaxy-zoom');
+    if(label)label.textContent=Math.round(value*100)+'%';
+  }
+  function moveCamera(from,animate) {
+    limitPan();
+    const to=[zoom,panX,panY];
+    updateZoomLabel(zoom);
+    if(animate&&animated) {
+      camera={from,to,at:performance.now()};
+      [zoom,panX,panY]=from;
+    } else camera=null;
+    schedule();
+  }
+  function zoomAt(next,x=width/2,y=height/2,animate=false) {
+    const from=[zoom,panX,panY];
     const ratio=clamp(next,1,4)/zoom;
     panX=x-width/2+(panX+width/2-x)*ratio;
     panY=y-height/2+(panY+height/2-y)*ratio;
     zoom*=ratio;
-    limitPan();
-    canvas.dataset.zoom=zoom.toFixed(2);
-    schedule();
+    moveCamera(from,animate);
   }
   const position=event=>{
     const rect=canvas.getBoundingClientRect();
@@ -163,6 +201,8 @@ function createScene(app,entries,detailed,onPick) {
     canvas.dataset.zoom='1.00';
     canvas.addEventListener('pointerdown',event=>{
       if(event.button!==0||pointers.size>=2) return;
+      camera=null;
+      updateZoomLabel(zoom);
       const p=position(event);
       if(!pointers.size) dragged=false;
       else dragged=true;
@@ -203,17 +243,17 @@ function createScene(app,entries,detailed,onPick) {
     canvas.addEventListener('pointercancel',event=>finish(event,true));
     canvas.addEventListener('lostpointercapture',event=>finish(event,true));
   }
-  return {canvas,zoomBy:factor=>zoomAt(zoom*factor),reset(){
-    zoom=1;panX=panY=0;canvas.dataset.zoom='1.00';schedule();
+  return {canvas,zoomBy:factor=>zoomAt((camera?.to[0]??zoom)*factor,width/2,height/2,true),reset(){
+    const from=[zoom,panX,panY];
+    zoom=1;panX=panY=0;moveCamera(from,true);
   },focusDate(date,center=false){
     selection=date;
     const found=stars.find(star=>star.date===date);
     if(center&&found&&zoom>1) {
-      const p=project(found);
+      const from=[zoom,panX,panY],p=project(found);
       panX+=width/2-p.x;panY+=height/2-p.y;
-      limitPan();
-    }
-    schedule();
+      moveCamera(from,true);
+    } else schedule();
   }};
 }
 
@@ -226,34 +266,39 @@ function legend(app) {
 
 export function renderGalaxyHome(app) {
   const entries=monthEntries(app);
-  const now=new Date();
   const scene=createScene(app,entries,false);
-  return el('section',{class:'panel galaxy-panel stack'},
+  return el('section',{class:'galaxy-panel home-galaxy stack'},
+    el('div',{class:'row between sky-index'},
+      el('span',{class:'eyebrow'},galaxyModel(app.calendar.year,app.calendar.month).form),
+      button('연간 우주',()=>app.openUniverse('year'),{class:'sky-link'})),
     monthControls(app),
-    el('div',{class:'row galaxy-navigation'},
-      button('현재 달',()=>{app.setCalendar(localDate());app.updateRoute();app.render();}),
-      button('연간 우주',()=>app.openUniverse('year'))),
     button([scene.canvas,el('span',{class:'galaxy-enter'},'은하 탐색 ↗')],()=>app.openUniverse('galaxy'),
       {class:'galaxy-surface galaxy-preview','aria-label':'은하 탐색'}),
-    stats(app,entries),
-    moonButton(app,localDate(now),'오늘의 달',now));
+    el('div',{class:'galaxy-tally'},stats(app,entries),
+      button('현재 달',()=>{app.setCalendar(localDate());app.updateRoute();app.render();},{class:'sky-link'})));
 }
 export function renderGalaxyDetail(app) {
   const entries=monthEntries(app);
   const {year,month}=app.calendar;
   const model=galaxyModel(year,month);
-  const detail=el('section',{class:'panel stack galaxy-selection','aria-live':'polite'});
-  const scene=createScene(app,entries,true,date=>pick(date));
+  const detail=el('section',{class:'panel stack galaxy-selection','aria-live':'polite','aria-label':'선택한 날짜 미리보기'});
+  const close=button('닫기',()=>app.back(),{'aria-label':'별 미리보기 닫기',class:'sheet-dismiss'});
+  const scene=createScene(app,entries,true,date=>pick(date,true,true));
   const picker=select(galaxyDates(year,month).map(({date,day})=>[
     date,day+'일'+(entries.has(date)?' · 일기 있음':'')+(date>localDate()?' · 미래':'')
-  ]),app.calendar.selected,date=>pick(date,true),{id:'galaxy-date'});
-  function pick(date,center=false) {
+  ]),app.calendar.selected,date=>pick(date,true,true),{id:'galaxy-date'});
+  function pick(date,center=false,reveal=false) {
+    const shouldPush=reveal&&!app.galaxySheet;
+    if(shouldPush)app.updateRoute();
     app.calendar.selected=date;
-    app.updateRoute();
+    if(reveal)app.galaxySheet=true;
+    detail.classList.toggle('star-sheet',!!app.galaxySheet);
+    close.hidden=!app.galaxySheet;
+    if(reveal)app.updateRoute(shouldPush);
     picker.value=date;
     scene.focusDate(date,center);
     const entry=entries.get(date);
-    detail.replaceChildren(el('h2',{},formatDate(date)),moonButton(app,date),
+    detail.replaceChildren(el('div',{class:'row between'},el('h2',{},formatDate(date)),close),moonButton(app,date),
       entry ? entryCard(app,entry) : el('p',{class:'muted'},'아직 빛나지 않는 별이에요.'),
       button(entry?'일기 열기':'일기 작성',()=>app.openEditor(date),{class:'primary'}));
   }
@@ -265,13 +310,14 @@ export function renderGalaxyDetail(app) {
       monthControls(app),
       el('div',{class:'galaxy-surface'},scene.canvas),
       el('div',{class:'row galaxy-navigation'},
+        el('output',{class:'galaxy-zoom','aria-label':'현재 확대 수준'},'100%'),
         button('＋',()=>scene.zoomBy(1.35),{'aria-label':'확대'}),
         button('−',()=>scene.zoomBy(1/1.35),{'aria-label':'축소'}),
-        button('기본 시점',()=>scene.reset()),
+        button('기본 시점',()=>scene.reset(),{title:'은하 전체 보기'}),
         button('오늘의 별',()=>{
           if(!today.startsWith(monthKey(year,month))) {
             app.setCalendar(today);app.updateRoute();app.render();
-          } else pick(today,true);
+          } else pick(today,true,true);
         })),
       el('label',{},'날짜 선택',picker),stats(app,entries)),
     detail,legend(app));

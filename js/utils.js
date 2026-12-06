@@ -1,4 +1,4 @@
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
 export const MOODS = [
   ['full', '🌕', '보름달', '매우 좋음'],
   ['waxing', '🌓', '상현달', '좋음'],
@@ -6,7 +6,7 @@ export const MOODS = [
   ['crescent', '🌙', '초승달', '좋지 않음'],
   ['new', '🌑', '삭', '매우 좋지 않음']
 ];
-export const DEFAULT_PREFS = {theme:'dark', size:16, galaxyMotion:true, galaxyGlow:true, galaxyQuality:'auto', galaxyLegend:true, homeCountdown:true, homeWishes:true, observatoryHidden:[], homeMemory:true, memoryTitle:true, memoryExcerpt:true, memoryMood:true, recapMotion:true};
+export const DEFAULT_PREFS = {theme:'dark', size:16, galaxyMotion:true, galaxyGlow:true, galaxyQuality:'auto', galaxyLegend:true, homeCountdown:true, homeWishes:true, observatoryHidden:[], homeMemory:true, memoryTitle:true, memoryExcerpt:true, memoryMood:true, recapMotion:true, cosmicPreset:'deep', homeMoon:true, homeOrder:['moon','countdown','memory','calendar','preview','wish'], galaxyIntensity:'normal', backgroundStars:true, nebula:true, bodyLeading:'normal', recordView:'card', quickWrite:'inline'};
 export const byId = id => document.getElementById(id);
 export const pad = n => String(n).padStart(2, '0');
 export const localDate = (date = new Date()) =>
@@ -55,7 +55,14 @@ export function download(filename, type, content) {
 }
 export function prefsValid(prefs) {
   return prefs && ['dark','light','system'].includes(prefs.theme) && [14,16,18,20,22].includes(prefs.size) &&
-    ['galaxyMotion','galaxyGlow','galaxyLegend','homeCountdown','homeWishes','homeMemory','memoryTitle','memoryExcerpt','memoryMood','recapMotion'].every(key=>prefs[key]===undefined||typeof prefs[key]==='boolean') &&
+    ['galaxyMotion','galaxyGlow','galaxyLegend','homeCountdown','homeWishes','homeMemory','memoryTitle','memoryExcerpt','memoryMood','recapMotion','homeMoon','backgroundStars','nebula'].every(key=>prefs[key]===undefined||typeof prefs[key]==='boolean') &&
     (prefs.observatoryHidden===undefined||Array.isArray(prefs.observatoryHidden)&&prefs.observatoryHidden.every(key=>typeof key==='string')) &&
-    (prefs.galaxyQuality===undefined||['auto','low','high'].includes(prefs.galaxyQuality));
+    (prefs.galaxyQuality===undefined||['auto','low','medium','high'].includes(prefs.galaxyQuality)) &&
+    (prefs.cosmicPreset===undefined||['deep','nebula','blue','gold','garden'].includes(prefs.cosmicPreset)) &&
+    (prefs.galaxyIntensity===undefined||['soft','normal','strong'].includes(prefs.galaxyIntensity)) &&
+    (prefs.bodyLeading===undefined||['tight','normal','wide'].includes(prefs.bodyLeading)) &&
+    (prefs.recordView===undefined||['list','card'].includes(prefs.recordView)) &&
+    (prefs.quickWrite===undefined||['inline','floating','off'].includes(prefs.quickWrite)) &&
+    (prefs.homeOrder===undefined||Array.isArray(prefs.homeOrder)&&prefs.homeOrder.length===DEFAULT_PREFS.homeOrder.length&&
+      new Set(prefs.homeOrder).size===DEFAULT_PREFS.homeOrder.length&&prefs.homeOrder.every(key=>DEFAULT_PREFS.homeOrder.includes(key)));
 }
